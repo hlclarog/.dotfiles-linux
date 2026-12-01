@@ -486,6 +486,72 @@ run_secrets "" --check
 bb_row=$(printf '%s\n' "$OUTPUT" | grep -E '^ssh:bitbucket\.org[[:space:]]')
 contains "bitbucket.org row account is the pub comment label" "personal" "$bb_row"
 
+echo "ssh-keys: a Host line with several patterns is named by its first pattern"
+reset_test_env
+POST_RESTORE_ONLY=ssh-keys
+cat >"$FIXTURE_DOTFILES/ssh/config" <<'CONF'
+Host bitbucket.org ssh.bitbucket.org
+  HostName ssh.bitbucket.org
+  IdentityFile ~/.ssh/bit-hclaro
+CONF
+mkdir -p "$TEST_HOME/.ssh"
+: >"$TEST_HOME/.ssh/bit-hclaro"
+echo "ssh-ed25519 FAKE user@host personal" >"$TEST_HOME/.ssh/bit-hclaro.pub"
+run_secrets "" --check
+bb_row=$(printf '%s\n' "$OUTPUT" | grep -E '^ssh:bitbucket\.org[[:space:]]')
+contains "the multi-pattern row is ssh:bitbucket.org with its account" "personal" "$bb_row"
+not_contains "no row id carries the second pattern" "ssh.bitbucket.org" "$OUTPUT"
+check "exit code is 0 with the key present" "0" "$RC"
+
+echo "POST_RESTORE_ONLY=ssh:bitbucket.org selects a multi-pattern Host line"
+reset_test_env
+POST_RESTORE_ONLY=ssh:bitbucket.org
+cat >"$FIXTURE_DOTFILES/ssh/config" <<'CONF'
+Host bitbucket.org ssh.bitbucket.org
+  HostName ssh.bitbucket.org
+  IdentityFile ~/.ssh/bit-hclaro
+CONF
+run_secrets "y
+personal
+"
+bit_calls=$(log_of ssh-keygen | grep -c -- "-f $TEST_HOME/.ssh/bit-hclaro " || true)
+check "exactly one ssh-keygen call for the multi-pattern bitbucket key" "1" "$bit_calls"
+
+echo "ssh-keys: the repository's own ssh/config keeps the row id ssh:bitbucket.org"
+reset_test_env
+POST_RESTORE_ONLY=ssh-keys
+cp "$DOTFILES_PATH/ssh/config" "$FIXTURE_DOTFILES/ssh/config"
+run_secrets "" --check --no-accounts
+check "exactly one row is named ssh:bitbucket.org" "1" \
+	"$(printf '%s\n' "$OUTPUT" | grep -cE '^ssh:bitbucket\.org[[:space:]]+pending')"
+not_contains "no row id carries ssh.bitbucket.org" "ssh.bitbucket.org" "$OUTPUT"
+POST_RESTORE_ONLY=ssh:bitbucket.org
+run_secrets "n
+"
+not_contains "POST_RESTORE_ONLY=ssh:bitbucket.org is accepted with the real config" \
+	"Unknown POST_RESTORE_ONLY step" "$OUTPUT"
+
+echo "menu: replacing the key of a multi-pattern bitbucket Host line prints the Bitbucket hint"
+reset_test_env
+POST_RESTORE_ONLY=ssh-keys
+cat >"$FIXTURE_DOTFILES/ssh/config" <<'CONF'
+Host bitbucket.org ssh.bitbucket.org
+  HostName ssh.bitbucket.org
+  IdentityFile ~/keys/id_bitbucket
+CONF
+mkdir -p "$TEST_HOME/keys"
+echo "ORIGINAL-BB-PRIVATE-KEY-MARKER" >"$TEST_HOME/keys/id_bitbucket"
+echo "ssh-ed25519 OLDKEYDATA $(id -un)@testhost personal" >"$TEST_HOME/keys/id_bitbucket.pub"
+run_secrets "1
+y
+work
+q
+" --menu
+contains "the exact Bitbucket settings hint is printed" \
+	"Bitbucket -> Personal settings -> SSH keys -> Add key" "$OUTPUT"
+contains "the new key is announced for bitbucket.org" "New public key for bitbucket.org:" "$OUTPUT"
+not_contains "the second pattern never reaches the prompts" "ssh.bitbucket.org" "$OUTPUT"
+
 echo
 # ==============================================================================
 # --check: the exit code depends on the per-key ssh rows, not an aggregate.
