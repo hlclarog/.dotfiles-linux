@@ -11,8 +11,11 @@ Host github.com
   IdentitiesOnly yes
   AddKeysToAgent yes
 
-Host bitbucket.org
-  HostName bitbucket.org
+# Bitbucket moved SSH to ssh.bitbucket.org: bitbucket.org no longer accepts
+# SSH. Both names go to the new host with this key, so remotes written either
+# way (git@bitbucket.org:... or git@ssh.bitbucket.org:...) keep working.
+Host bitbucket.org ssh.bitbucket.org
+  HostName ssh.bitbucket.org
   User git
   IdentityFile ~/.ssh/bit-hclaro
   IdentitiesOnly yes

@@ -84,7 +84,9 @@ ssh-keygen -t ed25519 -C "bitbucket" -f ~/.ssh/bit-hclaro
 ```
 
 Add each `.pub` to GitHub and Bitbucket. `~/.ssh/config` arrives in step 6 and
-already points at these exact filenames.
+already points at these exact filenames. Bitbucket's SSH host is now
+`ssh.bitbucket.org`; the config sends the old `bitbucket.org` name there too,
+so existing `git@bitbucket.org:` remotes keep working.
 
 ## 5. Clone the dotfiles
 
@@ -804,7 +806,7 @@ echo $SHELL                       # /home/linuxbrew/.linuxbrew/bin/zsh
 node --version                    # v24.14.1, from fnm
 command -v jq starship herdr      # all three resolve
 ssh -T git@github.com             # Hi <user>!
-ssh -T git@bitbucket.org          # authenticated via ssh key
+ssh -T git@ssh.bitbucket.org      # authenticated via ssh key
 nvim --headless -c 'lua print(vim.fn.stdpath("config"))' -c qa
 brew bundle check --file=os/linux/brew/Brewfile
 systemctl --user is-active engram-serve.service   # active
