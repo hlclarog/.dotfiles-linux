@@ -1,7 +1,7 @@
 {
   "orchestrator": {
     "model": "openai-codex/gpt-6.1-terra",
-    "thinking": "max"
+    "thinking": "medium"
   },
   "jd-judge-a": {
     "model": "openai-codex/gpt-6.1-terra",
