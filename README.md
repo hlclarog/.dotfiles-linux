@@ -225,6 +225,18 @@ non-elevated Windows Terminal profile. `EGO_BROWSER_KEEP_INTEROP=1` disables the
 switch; `EGO_LITE_APP_DIR` overrides the install directory. There is no Linux
 build, so Linux VMs need a headless browser instead.
 
+## Pi inline images from Windows
+
+Windows ConPTY drops Kitty graphics, so only WezTerm over SSH domains shows them
+(Windows Terminal cannot). `config/wezterm/wezterm.lua` opens `SSH:sandbox-wsl`
+(active) and `SSH:sandbox-imac` tabs at startup, and `+` (or CTRL+SHIFT+T)
+opens `sandbox-wsl` from any tab;
+both domains reuse the Windows ssh config entries behind the `vm-wsl` and
+`vm-imac` aliases. Those aliases themselves go through ConPTY, so run `herdr`
+inside a WezTerm tab. Copy the file to `%USERPROFILE%\.wezterm.lua` (it
+overwrites an existing one); details in
+[doc/INSTALL.md](doc/INSTALL.md#inline-images-in-pi-from-windows-wezterm).
+
 ## Pi model profiles
 
 Switch in Pi with `/gentle:profiles`. A fresh restore installs all six and

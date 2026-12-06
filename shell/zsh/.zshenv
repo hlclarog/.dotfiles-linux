@@ -16,3 +16,13 @@ for zshenv_brew_bin in ${=ZSHENV_BREW_BINS:-/home/linuxbrew/.linuxbrew/bin /opt/
 done
 unset zshenv_brew_bin
 export PATH
+
+# Pi shows inline images only when it can tell the terminal speaks Kitty
+# graphics. Over plain SSH it sees no terminal hint, so say so here -- but not
+# inside herdr (HERDR_ENV is set in its panes), where Pi already detects kitty.
+# An existing PI_IMAGE_PROTOCOL is never overwritten, so an explicit choice
+# (none, iterm2, auto) always wins.
+if [ -z "${PI_IMAGE_PROTOCOL:-}" ] && [ -z "${HERDR_ENV:-}" ] &&
+	{ [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; }; then
+	export PI_IMAGE_PROTOCOL=kitty
+fi
