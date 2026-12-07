@@ -232,7 +232,8 @@ Windows ConPTY drops Kitty graphics, so only WezTerm over SSH domains shows them
 (active) and `SSH:sandbox-imac` tabs at startup, and `+` (or CTRL+SHIFT+T) opens
 `sandbox-wsl` from any tab; both domains reuse the Windows ssh config entries
 behind the `vm-wsl` and `vm-imac` aliases. Those aliases themselves go through
-ConPTY, so run `herdr` inside a WezTerm tab.
+ConPTY, so run `herdr` inside a WezTerm tab. Ctrl+click opens links in the
+Windows browser, also inside herdr and Pi (Shift+click still selects text).
 
 On WSL, the `pi` and `gentle-shell` (`pigs`) functions add `powershell.exe` to
 `PATH` when it is missing and, when the inherited Windows interop is elevated,
