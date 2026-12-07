@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Keep a non-elevated wsl.exe open on the Windows desktop. Run by hand, inside
+# WSL (not from upall or the restore):
+#
+#   scripts/setup-wsl-desktop-interop [--check | --start | --remove | --help]
+#
+# Why: SSH sessions (WezTerm tabs, herdr started from them) inherit the WSL
+# interop of the boot task, which runs elevated in Windows Session 0 with its
+# own clipboard. Pi's image paste (Ctrl+V / Alt+V) reads the desktop clipboard
+# through powershell.exe, so the pi/pigs functions in shell/functions.sh switch
+# to a non-elevated /run/WSL/*_interop socket. That socket exists only while a
+# wsl.exe runs on the desktop. This registers a Windows scheduled task that
+# starts one hidden at logon (`conhost.exe --headless wsl.exe ... sleep
+# infinity`), as an Interactive, Limited principal: the desktop session, no
+# administrator.
+#
+# Limits: `wsl --shutdown` stops that wsl.exe and the task does not come back
+# until the next logon. Run `--start` to relaunch it without waiting.
+#
+# No argument installs (idempotent). Test overrides: WSL_DESKTOP_INTEROP_MARKER,
+# _DISTRO, _POWERSHELL, _WHOAMI and _DIR.
+set -euo pipefail
+
+usage() { echo 'Usage: setup-wsl-desktop-interop [--check | --start | --remove | --help]'; }
+
+mode=install
+if [[ $# -gt 1 ]]; then
+	usage >&2
+	exit 2
+fi
+# Only no argument at all installs; an explicit empty argument is a usage error.
+if [[ $# -eq 1 ]]; then
+	case "$1" in
+	--help | -h)
+		usage
+		exit 0
+		;;
+	--check) mode=check ;;
+	--start) mode=start ;;
+	--remove) mode=remove ;;
+	*)
+		usage >&2
+		exit 2
+		;;
+	esac
+fi
+
+if [[ ! -e ${WSL_DESKTOP_INTEROP_MARKER:-/proc/sys/fs/binfmt_misc/WSLInterop} ]]; then
+	echo 'setup-wsl-desktop-interop: this machine is not WSL with interop enabled.' >&2
+	exit 1
+fi
+
+distro=${WSL_DESKTOP_INTEROP_DISTRO:-}
+if [[ -z $distro ]]; then
+	root=$(wslpath -w / | tr -d '\r')
+	bs=$'\\'
+	case $root in
+	"${bs}${bs}wsl.localhost${bs}"*) distro=${root#"${bs}${bs}wsl.localhost${bs}"} ;;
+	"${bs}${bs}wsl\$${bs}"*) distro=${root#"${bs}${bs}wsl\$${bs}"} ;;
+	*)
+		echo "setup-wsl-desktop-interop: cannot read the distro name from '$root'; set WSL_DESKTOP_INTEROP_DISTRO." >&2
+		exit 1
+		;;
+	esac
+	distro=${distro%"$bs"}
+fi
+if [[ ! $distro =~ ^[A-Za-z0-9._-]+$ ]]; then
+	echo "setup-wsl-desktop-interop: unsupported distro name '$distro' (allowed: A-Z a-z 0-9 . _ -)." >&2
+	exit 1
+fi
+
+task="WSL desktop interop ($distro)"
+want_args="--headless wsl.exe -d $distro --exec sleep infinity"
+powershell=${WSL_DESKTOP_INTEROP_POWERSHELL:-/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe}
+if [[ ! -x $powershell ]]; then
+	echo "setup-wsl-desktop-interop: $powershell not found." >&2
+	exit 1
+fi
+
+# Single-quote a value for PowerShell. The distro is validated above, so this is
+# defence in depth. Scripts stay on one line without double quotes, so they
+# survive the Windows command-line conversion.
+ps_quote() {
+	local q="'"
+	printf "'%s'" "${1//$q/$q$q}"
+}
+qtask=$(ps_quote "$task")
+qargs=$(ps_quote "$want_args")
+
+# </dev/null: interop forwards stdin to the Windows process.
+run_ps() {
+	"$powershell" -NoProfile -NonInteractive -Command "$1" </dev/null | tr -d '\r'
+}
+
+query_out=
+installed=no
+query() {
+	query_out=$(run_ps "\$ErrorActionPreference = 'Stop'; \$t = Get-ScheduledTask -TaskName $qtask -ErrorAction SilentlyContinue; if (-not \$t) { 'exists=no'; exit 0 }; 'exists=yes'; 'state=' + \$t.State; 'user=' + \$env:USERNAME; 'actions=' + @(\$t.Actions).Count; 'execute=' + \$t.Actions[0].Execute; 'arguments=' + \$t.Actions[0].Arguments; 'triggers=' + @(\$t.Triggers).Count; 'trigger=' + \$t.Triggers[0].CimClass.CimClassName; 'trigger_user=' + \$t.Triggers[0].UserId; 'principal_user=' + \$t.Principal.UserId; 'logon_type=' + \$t.Principal.LogonType; 'run_level=' + \$t.Principal.RunLevel; 'etl=' + \$t.Settings.ExecutionTimeLimit; 'battery_start=' + \$t.Settings.DisallowStartIfOnBatteries; 'battery_stop=' + \$t.Settings.StopIfGoingOnBatteries") ||
+		{
+			echo 'setup-wsl-desktop-interop: could not query the scheduled task.' >&2
+			exit 1
+		}
+	installed=no
+	[[ $(field exists) == yes ]] && installed=yes
+	return 0
+}
+field() { printf '%s\n' "$query_out" | sed -n "s/^$1=//p" | head -n 1; }
+# Domain-less, lower-case account name.
+account() {
+	local a=${1##*\\}
+	printf '%s' "${a,,}"
+}
+
+matches_design() {
+	local user
+	user=$(account "$(field user)")
+	[[ $(field actions) == 1 && $(field triggers) == 1 ]] &&
+		[[ $(field execute | tr '[:upper:]' '[:lower:]') == conhost.exe ]] &&
+		[[ $(field arguments) == "$want_args" ]] &&
+		[[ $(field trigger) == MSFT_TaskLogonTrigger ]] &&
+		[[ $(account "$(field trigger_user)") == "$user" ]] &&
+		[[ $(account "$(field principal_user)") == "$user" ]] &&
+		[[ $(field logon_type) == Interactive && $(field run_level) == Limited ]] &&
+		[[ $(field etl) == PT0S ]] &&
+		[[ $(field battery_start) == False && $(field battery_stop) == False ]]
+}
+
+start_task() {
+	run_ps "\$ErrorActionPreference = 'Stop'; Start-ScheduledTask -TaskName $qtask" >/dev/null ||
+		{
+			echo "setup-wsl-desktop-interop: could not start '$task'." >&2
+			exit 1
+		}
+	echo "started '$task'"
+}
+
+# yes (<socket>) | no | unknown: does a non-elevated interop socket exist?
+desktop_interop() {
+	local whoami=${WSL_DESKTOP_INTEROP_WHOAMI:-/mnt/c/Windows/System32/whoami.exe}
+	local dir=${WSL_DESKTOP_INTEROP_DIR:-/run/WSL} socket groups
+	if [[ ! -x $whoami ]]; then
+		echo unknown
+		return 0
+	fi
+	shopt -s nullglob
+	for socket in "$dir"/*_interop; do
+		[[ -S $socket ]] || continue
+		groups=$(WSL_INTEROP=$socket "$whoami" /groups </dev/null 2>/dev/null) || continue
+		[[ $groups == *S-1-16-12288* ]] && continue
+		echo "yes ($socket)"
+		return 0
+	done
+	echo no
+}
+
+query
+case $mode in
+check)
+	echo "task: $task"
+	echo "installed: $installed"
+	state=$(field state)
+	echo "state: ${state:--}"
+	echo "non-elevated interop socket: $(desktop_interop)"
+	[[ $installed == yes && $state == Running ]]
+	;;
+start)
+	if [[ $installed != yes ]]; then
+		echo "setup-wsl-desktop-interop: '$task' is not installed; run scripts/setup-wsl-desktop-interop first." >&2
+		exit 1
+	fi
+	if [[ $(field state) == Running ]]; then
+		echo "'$task' is already running"
+	else
+		start_task
+	fi
+	;;
+remove)
+	if [[ $installed != yes ]]; then
+		echo "'$task' is not installed; nothing to remove"
+		exit 0
+	fi
+	run_ps "\$ErrorActionPreference = 'Stop'; Stop-ScheduledTask -TaskName $qtask -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $qtask -Confirm:\$false" >/dev/null ||
+		{
+			echo "setup-wsl-desktop-interop: could not remove '$task'." >&2
+			exit 1
+		}
+	echo "removed '$task'"
+	;;
+install)
+	task_changed=no
+	if [[ $installed == yes ]] && matches_design; then
+		echo "'$task' is already installed"
+	else
+		run_ps "\$ErrorActionPreference = 'Stop'; \$user = \$env:USERNAME; \$action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $qargs; \$trigger = New-ScheduledTaskTrigger -AtLogOn -User \$user; \$principal = New-ScheduledTaskPrincipal -UserId \$user -LogonType Interactive -RunLevel Limited; \$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskName $qtask -Action \$action -Trigger \$trigger -Principal \$principal -Settings \$settings -Force | Out-Null" >/dev/null ||
+			{
+				echo "setup-wsl-desktop-interop: could not register '$task'." >&2
+				exit 1
+			}
+		if [[ $installed == yes ]]; then
+			echo "replaced the differing task '$task'"
+		else
+			echo "registered task '$task'"
+		fi
+		task_changed=yes
+	fi
+	# A task just registered or replaced was queried before the change, so its
+	# old state is stale: treat it as not running and start it.
+	state=$(field state)
+	[[ $task_changed == yes ]] && state=
+	if [[ $state == Running ]]; then
+		echo "'$task' is already running"
+	else
+		start_task
+	fi
+	;;
+esac

@@ -2285,7 +2285,7 @@ for n in ("10_interop", "20_interop"):
 	printf '%s\n' "$pi_io_dir/10_interop" "$pi_io_only_elev/10_interop" "$pi_io_only_elev/20_interop" >"$pi_io_list"
 	cat >"$SANDBOX/pifn/whoami.exe" <<'FAKE'
 #!/bin/sh
-: >"$PI_WHOAMI_SENTINEL"
+printf '%s\n' "${WSL_INTEROP-}" >>"$PI_WHOAMI_SENTINEL"
 if grep -qxF "${WSL_INTEROP-}" "$PI_ELEVATED_LIST"; then echo "Mandatory Label\\High Mandatory Level S-1-16-12288"
 else echo "Mandatory Label\\Medium Mandatory Level S-1-16-8192"; fi
 FAKE
@@ -2299,6 +2299,7 @@ FAKE
 		env -i HOME="$SANDBOX" PATH="$pi_fn_bin:/usr/bin:/bin" PI_WSL_INTEROP="$pi_fn_marker" \
 			PI_WIN_PS_DIR=/fake/ps PI_WIN_SYSTEM32=/fake/sys PI_WHOAMI_EXE="$SANDBOX/pifn/whoami.exe" \
 			PI_ELEVATED_LIST="$pi_io_list" PI_WHOAMI_SENTINEL="$pi_io_sentinel" \
+			PI_PROC_DIR="$SANDBOX/pifn/proc-none" \
 			PI_INTEROP_DIR="$pi_io_dir" "$@" \
 			"$pi_io_sh" "$pi_io_flags" ". \"$DOTFILES_PATH/shell/functions.sh\"
 out=\$($pi_io_command)
@@ -2345,6 +2346,74 @@ printf 'RC=%s\nAFTER_IO=%s\n' \"\$rc\" \"\${WSL_INTEROP-unset}\"" 2>"$pi_io_err"
 		check "$pi_fn_shell_name: pi still switches and launches when the caller uses errexit" \
 			"$pi_io_dir/20_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
 	done
+	# Keepalive preference: among the non-elevated sockets, the one whose
+	# interop init (the pid in <pid>_interop) has a direct child running exactly
+	# `sleep infinity` wins over earlier ones (Docker Desktop, other tabs). The
+	# elevation probe stays the gate: the elevated boot keepalive also runs
+	# `sleep infinity` and must never be chosen. pi_pk_proc is a fake /proc.
+	pi_pk_proc="$SANDBOX/pifn/proc"
+	pi_pk_child() { # <init pid> <child pid> <cmdline word>...
+		mkdir -p "$pi_pk_proc/$1/task/$1" "$pi_pk_proc/$2"
+		printf '%s ' "$2" >>"$pi_pk_proc/$1/task/$1/children"
+		shift
+		local child="$1"
+		shift
+		printf '%s\0' "$@" >"$pi_pk_proc/$child/cmdline"
+	}
+	pi_pk_sockets() { # <dir> <name>...
+		local dir="$1"
+		shift
+		mkdir -p "$dir"
+		(cd "$dir" && python3 -c 'import socket, sys
+for n in sys.argv[1:]:
+    socket.socket(socket.AF_UNIX).bind(n + "_interop")' "$@")
+	}
+	# Dir A: 10 normal (child: sleep 5), 20 elevated (child: sleep infinity),
+	# 30 normal (child: sleep infinity), 40 normal (child: sh).
+	pi_pk_a="$SANDBOX/pifn/interop-pk-a"
+	pi_pk_sockets "$pi_pk_a" 10 20 30 40
+	pi_pk_child 10 1010 sleep 5
+	pi_pk_child 20 1020 sleep infinity
+	pi_pk_child 30 1030 sleep infinity
+	pi_pk_child 40 1040 sh
+	printf '%s\n' "$pi_pk_a/20_interop" >>"$pi_io_list"
+	# Dir B: 50 normal (child: sh), 60 normal (no proc entry): no keepalive.
+	pi_pk_b="$SANDBOX/pifn/interop-pk-b"
+	pi_pk_sockets "$pi_pk_b" 50 60
+	pi_pk_child 50 1050 sh
+	# Dir C: 70 normal (no proc entry), 80 elevated (child: sleep infinity).
+	pi_pk_c="$SANDBOX/pifn/interop-pk-c"
+	pi_pk_sockets "$pi_pk_c" 70 80
+	pi_pk_child 80 1080 sleep infinity
+	printf '%s\n' "$pi_pk_c/80_interop" >>"$pi_io_list"
+	pi_pk_list_b="$SANDBOX/pifn/elevated-list-b"
+	printf '%s\n' "$pi_pk_a/20_interop" >"$pi_pk_list_b"
+	for pi_fn_shell_name in bash zsh; do
+		pi_fn_shell=$(command -v "$pi_fn_shell_name") || continue
+		pi_pk_calls="$SANDBOX/pifn/whoami-calls-$pi_fn_shell_name"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_pk_a/20_interop" PI_INTEROP_DIR="$pi_pk_a" \
+			PI_PROC_DIR="$pi_pk_proc" PI_WHOAMI_SENTINEL="$pi_pk_calls")
+		check "$pi_fn_shell_name: the keepalive socket is preferred over earlier non-elevated ones" \
+			"$pi_pk_a/30_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		pi_pk_probed=$(sed -n 's|.*/||p' "$pi_pk_calls" | paste -sd, -)
+		check "$pi_fn_shell_name: only the inherited, elevated and keepalive sockets are probed" \
+			"20_interop,20_interop,30_interop" "$pi_pk_probed"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_pk_c/80_interop" PI_INTEROP_DIR="$pi_pk_c" \
+			PI_PROC_DIR="$pi_pk_proc")
+		check "$pi_fn_shell_name: an elevated socket with a sleep infinity child is never chosen" \
+			"$pi_pk_c/70_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_pk_a/20_interop" PI_INTEROP_DIR="$pi_pk_b" \
+			PI_PROC_DIR="$pi_pk_proc" PI_ELEVATED_LIST="$pi_pk_list_b")
+		check "$pi_fn_shell_name: without a keepalive the first non-elevated socket is used" \
+			"$pi_pk_b/50_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_pk_a/20_interop" PI_INTEROP_DIR="$pi_pk_a" \
+			PI_PROC_DIR="$SANDBOX/pifn/no-such-proc")
+		check "$pi_fn_shell_name: unreadable proc info falls back to the first non-elevated socket" \
+			"$pi_pk_a/10_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		check "$pi_fn_shell_name: unreadable proc info prints nothing on stderr" "" "$(cat "$pi_io_err")"
+	done
+	unset pi_pk_proc pi_pk_a pi_pk_b pi_pk_c pi_pk_list_b pi_pk_calls pi_pk_probed
+	unset -f pi_pk_child pi_pk_sockets
 	unset pi_io_warn pi_io_dir pi_io_only_elev pi_io_empty pi_io_list pi_io_sentinel pi_io_err pi_io_elev \
 		pi_io_called pi_io_outside pi_io_sh pi_io_command pi_io_flags pi_io_errexit
 	unset -f pi_io_run

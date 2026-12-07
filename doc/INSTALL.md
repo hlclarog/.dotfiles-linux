@@ -393,10 +393,13 @@ fix both, on WSL only:
 
 - They append the Windows PowerShell and System32 directories to `PATH` when
   `powershell.exe` is not already found.
-- If the inherited interop is elevated, they switch to the first interop socket
-  owned by a non-elevated `wsl.exe` (a Windows Terminal tab, Docker Desktop's
-  proxy). So **paste over SSH works only while a non-elevated `wsl.exe` is open
-  on the Windows desktop.** Without one they print `pi: clipboard image paste
+- If the inherited interop is elevated, they switch to an interop socket owned
+  by a non-elevated `wsl.exe` (a Windows Terminal tab, Docker Desktop's proxy).
+  They prefer the socket of the keepalive task below (its `wsl.exe` has a
+  `sleep infinity` child) over any other, so a Docker Desktop restart does not
+  break paste; with no keepalive they take the first non-elevated one. So
+  **paste over SSH works only while a non-elevated `wsl.exe` is open on the
+  Windows desktop.** Without one they print `pi: clipboard image paste
   needs a non-elevated wsl.exe on the Windows desktop (open a WSL tab in Windows
   Terminal); launching anyway.` and start Pi anyway. `PI_KEEP_INTEROP=1` skips
   the switch. Windows Terminal sessions are not elevated, so nothing changes
@@ -406,8 +409,30 @@ fix both, on WSL only:
   put `powershell.exe` on the global `PATH`). The iMac VM (plain Ubuntu) is
   unaffected.
 
-A keepalive that keeps such a `wsl.exe` open from Windows logon is planned
-separately. Open a new shell or pane and relaunch Pi to pick up the functions.
+Open a new shell or pane and relaunch Pi to pick up the functions.
+
+#### Keep a desktop `wsl.exe` open: `scripts/setup-wsl-desktop-interop`
+
+Run it by hand inside WSL (it is not part of `upall` or the restore). It
+registers a Windows scheduled task, `WSL desktop interop (<distro>)`, that runs
+`conhost.exe --headless wsl.exe -d <distro> --exec sleep infinity` at your
+logon. The task is **Interactive and Limited**: it runs in your desktop session,
+not Session 0, and without administrator rights, so the interop socket it
+creates is the non-elevated one the functions above look for. It needs no
+`wsl.exe` window to stay open by hand.
+
+```bash
+scripts/setup-wsl-desktop-interop            # install (idempotent) and start it now
+scripts/setup-wsl-desktop-interop --check    # installed? running? is there a non-elevated socket?
+scripts/setup-wsl-desktop-interop --start    # relaunch it
+scripts/setup-wsl-desktop-interop --remove   # stop and unregister it
+```
+
+Installing again registers nothing when the task already matches (it only
+starts the task if it is not running) and replaces a task that differs.
+`--check` exits 0 only when the task is installed and
+running. Limit: `wsl --shutdown` stops that `wsl.exe` and the task does not come
+back until your next logon, so run `--start` to bring it back without waiting.
 
 ---
 
