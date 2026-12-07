@@ -345,6 +345,43 @@ script after `claude -p --model '<id>[1m]' --output-format json 'Reply with
 exactly: OK'` succeeds and reports `contextWindow` 1000000: an unentitled
 `[1m]` id fails every turn instead of falling back to 200K.
 
+### Inline images in Pi from Windows (WezTerm)
+
+Windows ConPTY drops Kitty graphics sequences, so Pi's inline images never
+arrive through Windows Terminal, WezTerm's WSL domains or the WSL launcher
+(`wsl.exe`). Windows Terminal cannot show them at all. WezTerm can, over SSH
+domains, which bypass ConPTY. `SSHMUX:` is not usable because it needs wezterm
+installed in WSL.
+
+`config/wezterm/wezterm.lua` sets `enable_kitty_graphics = true` and:
+
+- On startup it opens two tabs: `SSH:sandbox-wsl` (active) and
+  `SSH:sandbox-imac`. The `+` button and CTRL+SHIFT+T open `SSH:sandbox-wsl`
+  from any tab (WezTerm's default would reuse the active tab's domain, so the
+  iMac tab would open another iMac tab).
+- WezTerm generates both domains from the Windows ssh config Host entries
+  `sandbox-wsl` and `sandbox-imac`, the same ones the `vm-wsl` and `vm-imac`
+  PowerShell aliases use, so host, user, port and key are reused. The file does
+  not define `ssh_domains`, which would hide them.
+- Those aliases run the Windows `herdr --remote` client through ConPTY, so they
+  cannot show images. Start `herdr` inside a WezTerm tab instead.
+- If WSL or its sshd is down, new tabs fail to open.
+
+Copy it to the Windows home (from WSL). This overwrites an existing
+`%USERPROFILE%\.wezterm.lua`, so back that one up first:
+
+```bash
+cp ~/.dotfiles/config/wezterm/wezterm.lua /mnt/c/Users/<you>/.wezterm.lua
+```
+
+Over SSH outside herdr, Pi sees no terminal hint and turns images off, so
+`shell/zsh/.zshenv` exports `PI_IMAGE_PROTOCOL=kitty` when `SSH_CONNECTION` or
+`SSH_TTY` is set, `HERDR_ENV` is empty and `PI_IMAGE_PROTOCOL` is not already
+set. This applies to any SSH client, not only WezTerm; set
+`PI_IMAGE_PROTOCOL=none` (or `iterm2` / `auto`) before the shell starts to opt
+out. Inside herdr Pi detects kitty by itself. The iMac VM gets the export after
+`git -C ~/.dotfiles pull` there.
+
 ---
 
 ## 9. Remote access from a phone or tablet (Moshi)

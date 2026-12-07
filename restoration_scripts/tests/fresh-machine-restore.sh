@@ -2125,6 +2125,92 @@ if command -v zsh >/dev/null 2>&1; then
 	unset ZSHENV fake_brew zshenv_found zshenv_path zshenv_missing
 fi
 
+# --- shell/zsh/.zshenv: Pi inline images over plain SSH -----------------------
+# Over SSH outside herdr Pi sees no terminal hint and disables images, so
+# .zshenv exports PI_IMAGE_PROTOCOL=kitty there. Inside herdr Pi detects kitty
+# itself, and an explicit value always wins.
+if command -v zsh >/dev/null 2>&1; then
+	ZSHENV="$DOTFILES_PATH/shell/zsh/.zshenv"
+	pi_zsh=$(command -v zsh)
+	pi_proto() {
+		env -i HOME="$SANDBOX" PATH=/usr/bin:/bin "$@" \
+			"$pi_zsh" -fc ". \"$ZSHENV\"; print -r -- \${PI_IMAGE_PROTOCOL-unset}" 2>/dev/null
+	}
+	check ".zshenv exports PI_IMAGE_PROTOCOL=kitty over SSH outside herdr" "kitty" \
+		"$(pi_proto SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22")"
+	check ".zshenv exports PI_IMAGE_PROTOCOL=kitty when only SSH_TTY is set" "kitty" \
+		"$(pi_proto SSH_TTY=/dev/pts/1)"
+	check ".zshenv leaves PI_IMAGE_PROTOCOL unset over SSH inside herdr" "unset" \
+		"$(pi_proto SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" HERDR_ENV=1)"
+	check ".zshenv leaves PI_IMAGE_PROTOCOL unset outside SSH" "unset" "$(pi_proto)"
+	check ".zshenv keeps an explicit PI_IMAGE_PROTOCOL over SSH" "none" \
+		"$(pi_proto SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" PI_IMAGE_PROTOCOL=none)"
+	unset ZSHENV pi_zsh
+	unset -f pi_proto
+fi
+
+# --- config/wezterm/wezterm.lua: Kitty graphics over SSH domains --------------
+# ConPTY drops Kitty graphics, so every tab must use an SSH domain. The domains
+# come from the Windows ssh config; setting config.ssh_domains would hide them.
+wezterm_lua="$DOTFILES_PATH/config/wezterm/wezterm.lua"
+wz_has() { grep -qF -- "$1" "$wezterm_lua" 2>/dev/null && echo yes || echo no; }
+check "wezterm.lua enables Kitty graphics" "yes" "$(wz_has 'config.enable_kitty_graphics = true')"
+check "wezterm.lua names the SSH:sandbox-wsl domain" "yes" "$(wz_has "local WSL = 'SSH:sandbox-wsl'")"
+check "wezterm.lua defaults to the SSH:sandbox-wsl domain" "yes" "$(wz_has 'config.default_domain = WSL')"
+check "wezterm.lua has a gui-startup handler" "yes" "$(wz_has "wezterm.on('gui-startup'")"
+check "wezterm.lua spawns the SSH:sandbox-imac domain" "yes" \
+	"$(wz_has "local IMAC = 'SSH:sandbox-imac'")"
+check "wezterm.lua opens the iMac tab" "yes" "$(wz_has 'window:spawn_tab { domain = { DomainName = IMAC } }')"
+check "wezterm.lua activates the sandbox-wsl tab" "yes" "$(wz_has 'wsl_tab:activate()')"
+grep -qF 'wsl.exe' "$wezterm_lua" 2>/dev/null && wz_wslexe=yes || wz_wslexe=no
+check "wezterm.lua does not use wsl.exe" "no" "$wz_wslexe"
+grep -qF 'config.ssh_domains' "$wezterm_lua" 2>/dev/null && wz_sshd=yes || wz_sshd=no
+check "wezterm.lua does not set config.ssh_domains" "no" "$wz_sshd"
+# Behavior through a mock wezterm module: startup tabs, then + and CTRL+SHIFT+T.
+# WezTerm's default for both is SpawnTab(CurrentPaneDomain), so default_domain
+# alone would open another iMac tab from the iMac tab.
+if command -v luajit >/dev/null 2>&1; then
+	wz_run=$(luajit - "$wezterm_lua" 2>&1 <<'LUA'
+local log, h, win, performed = {}, {}, {}, 'none'
+local function tab(d)
+	local t = { d = d }
+	function t:activate() win.active = self.d end
+	win.active, log[#log + 1] = d, d
+	return t
+end
+function win:spawn_tab(a) return tab(a.domain.DomainName), nil, self end
+local function action(name) return function(arg) return name .. '(' .. tostring(arg) .. ')' end end
+package.preload.wezterm = function()
+	return {
+		config_builder = function() return {} end,
+		on = function(e, f) h[e] = f end,
+		action = setmetatable({}, { __index = function(_, k) return action(k) end }),
+		mux = { spawn_window = function(a) return tab(a.domain.DomainName), nil, win end },
+	}
+end
+local cfg = dofile(arg[1])
+h['gui-startup']({})
+local plus, ret = 'missing', 'n/a'
+if h['new-tab-button-click'] then
+	local gui = { perform_action = function(_, a) performed = a end }
+	ret = tostring(h['new-tab-button-click'](gui, {}, 'Left', 'default'))
+	plus = performed
+end
+local key = 'missing'
+for _, k in ipairs(cfg.keys or {}) do
+	if k.key == 'T' and k.mods == 'CTRL|SHIFT' then key = k.action end
+end
+io.write(table.concat(log, ','), '|active=', win.active, '|default=', tostring(cfg.default_domain),
+	'|kitty=', tostring(cfg.enable_kitty_graphics), '|plus=', plus, '|plus_ret=', ret, '|ctrl_shift_t=', key)
+LUA
+	)
+	check "wezterm.lua opens sandbox-wsl (active) then sandbox-imac, and + / CTRL+SHIFT+T open sandbox-wsl from any tab" \
+		"SSH:sandbox-wsl,SSH:sandbox-imac|active=SSH:sandbox-wsl|default=SSH:sandbox-wsl|kitty=true|plus=SpawnTab(DefaultDomain)|plus_ret=false|ctrl_shift_t=SpawnTab(DefaultDomain)" "$wz_run"
+	unset wz_run
+fi
+unset wezterm_lua wz_wslexe wz_sshd
+unset -f wz_has
+
 echo
 if [ "$tests_failed" -eq 0 ]; then
 	echo "$tests_run passed"
