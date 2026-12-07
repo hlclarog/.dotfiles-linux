@@ -26,3 +26,11 @@ if [ -z "${PI_IMAGE_PROTOCOL+set}" ] && [ -z "${HERDR_ENV:-}" ] &&
 	{ [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; }; then
 	export PI_IMAGE_PROTOCOL=kitty
 fi
+
+# Same for hyperlinks: with no terminal hint over SSH, Pi turns OSC 8 links off,
+# so its markdown and file links are plain text. Same condition and the same
+# never-overwrite rule (PI_HYPERLINKS=0 opts out).
+if [ -z "${PI_HYPERLINKS+set}" ] && [ -z "${HERDR_ENV:-}" ] &&
+	{ [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; }; then
+	export PI_HYPERLINKS=1
+fi

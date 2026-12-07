@@ -367,6 +367,13 @@ installed in WSL.
   cannot show images. Start `herdr` inside a WezTerm tab instead.
 - If the iMac VM is off, startup logs the error and keeps the WSL tab. If WSL
   or its sshd is down, there is no window and new tabs fail to open.
+- **Ctrl+click opens a link** in the Windows default browser, also inside
+  herdr and Pi, which capture the mouse: WezTerm handles Ctrl+click itself
+  (`mouse_bindings`, with and without mouse reporting) and the Ctrl+Down click
+  never reaches the app. A plain click still selects text, or opens a link when
+  no app captures the mouse. Shift+click is WezTerm's bypass for selecting text
+  inside herdr and Pi, not for opening links. The default mouse bindings and
+  `hyperlink_rules` (bare URLs next to OSC 8 links) are left as they are.
 
 Copy it to the Windows home (from WSL). This overwrites an existing
 `%USERPROFILE%\.wezterm.lua`, so back that one up first:
@@ -380,8 +387,11 @@ Over SSH outside herdr, Pi sees no terminal hint and turns images off, so
 `SSH_TTY` is set, `HERDR_ENV` is empty and `PI_IMAGE_PROTOCOL` is not already
 set. This applies to any SSH client, not only WezTerm; set
 `PI_IMAGE_PROTOCOL=none` (or `iterm2` / `auto`) before the shell starts to opt
-out; an empty value counts as set and is kept. Inside herdr Pi detects kitty by
-itself. The iMac VM gets the export after `git -C ~/.dotfiles pull` there.
+out; an empty value counts as set and is kept. The same block exports
+`PI_HYPERLINKS=1` (same condition and rules; `PI_HYPERLINKS=0` opts out), so Pi
+emits OSC 8 links over SSH outside herdr, which Ctrl+click then opens. Inside
+herdr Pi detects kitty and hyperlinks by itself. The iMac VM gets the export
+after `git -C ~/.dotfiles pull` there.
 
 Pasting images in Pi (Ctrl+V / Alt+V) on WSL reads the clipboard through
 `powershell.exe`, looked up by name on `PATH`. A session not started by
