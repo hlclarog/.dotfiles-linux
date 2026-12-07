@@ -406,8 +406,29 @@ fix both, on WSL only:
   put `powershell.exe` on the global `PATH`). The iMac VM (plain Ubuntu) is
   unaffected.
 
-A keepalive that keeps such a `wsl.exe` open from Windows logon is planned
-separately. Open a new shell or pane and relaunch Pi to pick up the functions.
+Open a new shell or pane and relaunch Pi to pick up the functions.
+
+#### Keep a desktop `wsl.exe` open: `scripts/setup-wsl-desktop-interop`
+
+Run it by hand inside WSL (it is not part of `upall` or the restore). It
+registers a Windows scheduled task, `WSL desktop interop (<distro>)`, that runs
+`conhost.exe --headless wsl.exe -d <distro> --exec sleep infinity` at your
+logon. The task is **Interactive and Limited**: it runs in your desktop session,
+not Session 0, and without administrator rights, so the interop socket it
+creates is the non-elevated one the functions above look for. It needs no
+`wsl.exe` window to stay open by hand.
+
+```bash
+scripts/setup-wsl-desktop-interop            # install (idempotent) and start it now
+scripts/setup-wsl-desktop-interop --check    # installed? running? is there a non-elevated socket?
+scripts/setup-wsl-desktop-interop --start    # relaunch it
+scripts/setup-wsl-desktop-interop --remove   # stop and unregister it
+```
+
+Installing again changes nothing when the task already matches, and replaces
+it when it differs. `--check` exits 0 only when the task is installed and
+running. Limit: `wsl --shutdown` stops that `wsl.exe` and the task does not come
+back until your next logon, so run `--start` to bring it back without waiting.
 
 ---
 

@@ -238,7 +238,8 @@ On WSL, the `pi` and `gentle-shell` (`pigs`) functions add `powershell.exe` to
 `PATH` when it is missing and, when the inherited Windows interop is elevated,
 switch to a non-elevated one, for Pi and what it starts only. Ctrl+V / Alt+V image paste then works over SSH while a
 non-elevated `wsl.exe` is open on the Windows desktop (`PI_KEEP_INTEROP=1` opts
-out).
+out). `scripts/setup-wsl-desktop-interop` registers a logon task that keeps one
+open (`--check`, `--start`, `--remove`; run it by hand, not from `upall`).
 
 Copy the file to `%USERPROFILE%\.wezterm.lua` (it overwrites an existing one);
 details in
