@@ -28,20 +28,22 @@ if [[ $# -gt 1 ]]; then
 	usage >&2
 	exit 2
 fi
-case "${1:-}" in
-'') ;;
---help | -h)
-	usage
-	exit 0
-	;;
---check) mode=check ;;
---start) mode=start ;;
---remove) mode=remove ;;
-*)
-	usage >&2
-	exit 2
-	;;
-esac
+# Only no argument at all installs; an explicit empty argument is a usage error.
+if [[ $# -eq 1 ]]; then
+	case "$1" in
+	--help | -h)
+		usage
+		exit 0
+		;;
+	--check) mode=check ;;
+	--start) mode=start ;;
+	--remove) mode=remove ;;
+	*)
+		usage >&2
+		exit 2
+		;;
+	esac
+fi
 
 if [[ ! -e ${WSL_DESKTOP_INTEROP_MARKER:-/proc/sys/fs/binfmt_misc/WSLInterop} ]]; then
 	echo 'setup-wsl-desktop-interop: this machine is not WSL with interop enabled.' >&2
@@ -185,6 +187,7 @@ remove)
 	echo "removed '$task'"
 	;;
 install)
+	task_changed=no
 	if [[ $installed == yes ]] && matches_design; then
 		echo "'$task' is already installed"
 	else
@@ -198,9 +201,13 @@ install)
 		else
 			echo "registered task '$task'"
 		fi
-		query_out=
+		task_changed=yes
 	fi
-	if [[ $(field state) == Running ]]; then
+	# A task just registered or replaced was queried before the change, so its
+	# old state is stale: treat it as not running and start it.
+	state=$(field state)
+	[[ $task_changed == yes ]] && state=
+	if [[ $state == Running ]]; then
 		echo "'$task' is already running"
 	else
 		start_task

@@ -393,10 +393,13 @@ fix both, on WSL only:
 
 - They append the Windows PowerShell and System32 directories to `PATH` when
   `powershell.exe` is not already found.
-- If the inherited interop is elevated, they switch to the first interop socket
-  owned by a non-elevated `wsl.exe` (a Windows Terminal tab, Docker Desktop's
-  proxy). So **paste over SSH works only while a non-elevated `wsl.exe` is open
-  on the Windows desktop.** Without one they print `pi: clipboard image paste
+- If the inherited interop is elevated, they switch to an interop socket owned
+  by a non-elevated `wsl.exe` (a Windows Terminal tab, Docker Desktop's proxy).
+  They prefer the socket of the keepalive task below (its `wsl.exe` has a
+  `sleep infinity` child) over any other, so a Docker Desktop restart does not
+  break paste; with no keepalive they take the first non-elevated one. So
+  **paste over SSH works only while a non-elevated `wsl.exe` is open on the
+  Windows desktop.** Without one they print `pi: clipboard image paste
   needs a non-elevated wsl.exe on the Windows desktop (open a WSL tab in Windows
   Terminal); launching anyway.` and start Pi anyway. `PI_KEEP_INTEROP=1` skips
   the switch. Windows Terminal sessions are not elevated, so nothing changes
@@ -425,8 +428,9 @@ scripts/setup-wsl-desktop-interop --start    # relaunch it
 scripts/setup-wsl-desktop-interop --remove   # stop and unregister it
 ```
 
-Installing again changes nothing when the task already matches, and replaces
-it when it differs. `--check` exits 0 only when the task is installed and
+Installing again registers nothing when the task already matches (it only
+starts the task if it is not running) and replaces a task that differs.
+`--check` exits 0 only when the task is installed and
 running. Limit: `wsl --shutdown` stops that `wsl.exe` and the task does not come
 back until your next logon, so run `--start` to bring it back without waiting.
 

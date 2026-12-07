@@ -96,9 +96,12 @@ query_task() {
 		'arguments=--headless wsl.exe -d gentleman --exec sleep infinity' triggers=1 \
 		trigger=MSFT_TaskLogonTrigger 'trigger_user=PC\hclaro' 'principal_user=PC\hclaro' \
 		logon_type=Interactive run_level=Limited etl=PT0S battery_start=False battery_stop=False >"$QUERY"
+	# Replace whole lines, never through sed, so DOMAIN\user keeps its backslash.
 	local kv
 	for kv in "$@"; do
-		sed -i "s|^${kv%%=*}=.*|$kv|" "$QUERY"
+		grep -v "^${kv%%=*}=" "$QUERY" >"$QUERY.tmp"
+		printf '%s\n' "$kv" >>"$QUERY.tmp"
+		mv "$QUERY.tmp" "$QUERY"
 	done
 }
 query_absent() { printf 'exists=no\n' >"$QUERY"; }
@@ -117,6 +120,10 @@ check "an unknown argument does not call PowerShell" "0" "$(calls CALL)"
 run_setup -- --check --remove
 check "extra arguments exit 2" "2" "$RC"
 check "extra arguments do not call PowerShell" "0" "$(calls CALL)"
+run_setup -- ""
+check "an explicit empty argument exits 2" "2" "$RC"
+contains "an explicit empty argument prints the usage on stderr" "Usage: setup-wsl-desktop-interop" "$ERR"
+check "an explicit empty argument does not call PowerShell" "0" "$(calls CALL)"
 run_setup WSL_DESKTOP_INTEROP_MARKER="$SANDBOX/not-wsl" -- --check
 check "a non-WSL machine is refused with exit 1" "1" "$RC"
 contains "the refusal says why" "not WSL" "$ERR"
@@ -186,6 +193,8 @@ query_task Running trigger=MSFT_TaskBootTrigger
 run_setup --
 check "a task with a different trigger is replaced" "1" "$(calls Register-ScheduledTask)"
 query_task Running 'trigger_user=PC\someone-else'
+check "the fixture keeps the backslash in DOMAIN\\user overrides" "yes" \
+	"$(grep -qxF 'trigger_user=PC\someone-else' "$QUERY" && echo yes || echo no)"
 run_setup --
 check "a task triggered for another user is replaced" "1" "$(calls Register-ScheduledTask)"
 query_task Running etl=PT72H
@@ -194,6 +203,11 @@ check "a task with a time limit is replaced" "1" "$(calls Register-ScheduledTask
 query_task Running 'principal_user=HCLARO'
 run_setup --
 check "the user comparison ignores the domain prefix and case" "0" "$(calls Register-ScheduledTask)"
+query_task Running 'trigger_user=OTHERPC\HCLARO' 'principal_user=PC\Hclaro'
+check "the fixture keeps both DOMAIN\\user overrides" "yes" \
+	"$(grep -qxF 'trigger_user=OTHERPC\HCLARO' "$QUERY" && grep -qxF 'principal_user=PC\Hclaro' "$QUERY" && echo yes || echo no)"
+run_setup --
+check "different domains and cases for the same account still match" "0" "$(calls Register-ScheduledTask)"
 for kv in battery_start=True battery_stop=True execute=wsl.exe actions=2 triggers=2 principal_user=someone-else; do
 	query_task Running "$kv"
 	run_setup --
