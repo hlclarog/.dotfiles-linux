@@ -229,12 +229,19 @@ build, so Linux VMs need a headless browser instead.
 
 Windows ConPTY drops Kitty graphics, so only WezTerm over SSH domains shows them
 (Windows Terminal cannot). `config/wezterm/wezterm.lua` opens `SSH:sandbox-wsl`
-(active) and `SSH:sandbox-imac` tabs at startup, and `+` (or CTRL+SHIFT+T)
-opens `sandbox-wsl` from any tab;
-both domains reuse the Windows ssh config entries behind the `vm-wsl` and
-`vm-imac` aliases. Those aliases themselves go through ConPTY, so run `herdr`
-inside a WezTerm tab. Copy the file to `%USERPROFILE%\.wezterm.lua` (it
-overwrites an existing one); details in
+(active) and `SSH:sandbox-imac` tabs at startup, and `+` (or CTRL+SHIFT+T) opens
+`sandbox-wsl` from any tab; both domains reuse the Windows ssh config entries
+behind the `vm-wsl` and `vm-imac` aliases. Those aliases themselves go through
+ConPTY, so run `herdr` inside a WezTerm tab.
+
+On WSL, the `pi` and `gentle-shell` (`pigs`) functions add `powershell.exe` to
+`PATH` when it is missing and, when the inherited Windows interop is elevated,
+switch to a non-elevated one, for Pi and what it starts only. Ctrl+V / Alt+V image paste then works over SSH while a
+non-elevated `wsl.exe` is open on the Windows desktop (`PI_KEEP_INTEROP=1` opts
+out).
+
+Copy the file to `%USERPROFILE%\.wezterm.lua` (it overwrites an existing one);
+details in
 [doc/INSTALL.md](doc/INSTALL.md#inline-images-in-pi-from-windows-wezterm).
 
 ## Pi model profiles

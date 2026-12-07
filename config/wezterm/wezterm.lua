@@ -35,10 +35,17 @@ wezterm.on('new-tab-button-click', function(window, pane, button, default_action
   return false
 end)
 
--- Startup: tab 1 sandbox-wsl (active), tab 2 sandbox-imac.
+-- Startup: tab 1 sandbox-wsl (active), tab 2 sandbox-imac. The iMac tab is
+-- optional: if the VM is off, startup logs the error and keeps the WSL tab. If
+-- WSL or its sshd is down there is no window at all, on purpose.
 wezterm.on('gui-startup', function(cmd)
   local wsl_tab, _, window = mux.spawn_window { domain = { DomainName = WSL } }
-  window:spawn_tab { domain = { DomainName = IMAC } }
+  local ok, err = pcall(function()
+    window:spawn_tab { domain = { DomainName = IMAC } }
+  end)
+  if not ok then
+    wezterm.log_error('sandbox-imac tab not opened: ' .. tostring(err))
+  end
   wsl_tab:activate()
 end)
 
