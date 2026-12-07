@@ -2145,9 +2145,215 @@ if command -v zsh >/dev/null 2>&1; then
 	check ".zshenv leaves PI_IMAGE_PROTOCOL unset outside SSH" "unset" "$(pi_proto)"
 	check ".zshenv keeps an explicit PI_IMAGE_PROTOCOL over SSH" "none" \
 		"$(pi_proto SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" PI_IMAGE_PROTOCOL=none)"
+	pi_proto_b() {
+		env -i HOME="$SANDBOX" PATH=/usr/bin:/bin "$@" \
+			"$pi_zsh" -fc ". \"$ZSHENV\"; print -r -- \"[\${PI_IMAGE_PROTOCOL-unset}]\"" 2>/dev/null
+	}
+	check ".zshenv keeps an explicitly empty PI_IMAGE_PROTOCOL over SSH" "[]" \
+		"$(pi_proto_b SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" PI_IMAGE_PROTOCOL=)"
+	check ".zshenv distinguishes an unset PI_IMAGE_PROTOCOL (kitty) over SSH" "[kitty]" \
+		"$(pi_proto_b SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22")"
 	unset ZSHENV pi_zsh
-	unset -f pi_proto
+	unset -f pi_proto pi_proto_b
 fi
+
+# --- shell/functions.sh: powershell.exe on PATH for Pi only -------------------
+# Pi reads clipboard images on WSL through powershell.exe looked up by name. An
+# SSH session has no Windows PATH, so Ctrl+V / Alt+V found no image. Only the pi
+# and gentle-shell (pigs) functions add it, for Pi and what it starts: herdr
+# prefers powershell.exe for sound when it is on PATH, so .zshenv must never add it.
+# PI_WSL_INTEROP, PI_WIN_PS_DIR, PI_WIN_SYSTEM32, PI_WHOAMI_EXE and PI_INTEROP_DIR
+# are test overrides.
+zshenv_ps=no
+grep -q 'WindowsPowerShell' "$DOTFILES_PATH/shell/zsh/.zshenv" && zshenv_ps=yes
+check ".zshenv does not put the Windows PowerShell dir on PATH" "no" "$zshenv_ps"
+unset zshenv_ps
+pi_fn_bin="$SANDBOX/pifn/bin"
+pi_fn_ps="$SANDBOX/pifn/ps"
+pi_fn_marker="$SANDBOX/pifn/wsl-interop"
+mkdir -p "$pi_fn_bin" "$pi_fn_ps"
+: >"$pi_fn_marker"
+printf '#!/bin/sh\n' >"$pi_fn_ps/powershell.exe"
+chmod +x "$pi_fn_ps/powershell.exe"
+for pi_fn_cmd in pi gentle-shell; do
+	cat >"$pi_fn_bin/$pi_fn_cmd" <<'FAKE'
+#!/bin/sh
+printf 'PATH=%s\n' "$PATH"
+printf 'WSL_INTEROP=%s\n' "${WSL_INTEROP-unset}"
+for a in "$@"; do printf 'ARG=%s\n' "$a"; done
+exit "${FAKE_EXIT:-0}"
+FAKE
+	chmod +x "$pi_fn_bin/$pi_fn_cmd"
+done
+# pi_fn_run <shell> <command> [VAR=value...]: source the real functions.sh in a
+# clean env, run <command> and print the child's output, RC, and the caller's
+# PATH before and after.
+pi_fn_run() {
+	pi_fn_sh="$1" pi_fn_command="$2"
+	shift 2
+	case "$pi_fn_sh" in */zsh) pi_fn_flags=-fc ;; *) pi_fn_flags=-c ;; esac
+	env -i HOME="$SANDBOX" PATH="$pi_fn_bin:/usr/bin:/bin" \
+		PI_WIN_PS_DIR=/fake/ps PI_WIN_SYSTEM32=/fake/sys PI_WHOAMI_EXE=/nonexistent "$@" \
+		"$pi_fn_sh" "$pi_fn_flags" ". \"$DOTFILES_PATH/shell/functions.sh\"
+before=\$PATH
+out=\$($pi_fn_command)
+rc=\$?
+printf '%s\n' \"\$out\"
+printf 'RC=%s\nBEFORE=%s\nAFTER=%s\n' \"\$rc\" \"\$before\" \"\$PATH\"" 2>&1
+}
+pi_fn_field() { printf '%s\n' "$2" | sed -n "s/^$1=//p"; }
+for pi_fn_shell_name in bash zsh; do
+	pi_fn_shell=$(command -v "$pi_fn_shell_name") || {
+		echo "  SKIP $pi_fn_shell_name checks for the pi functions: $pi_fn_shell_name is not installed"
+		continue
+	}
+	pi_fn_caller="$pi_fn_bin:/usr/bin:/bin"
+	for pi_fn_cmd in pi gentle-shell; do
+		pi_fn_res=$(pi_fn_run "$pi_fn_shell" "$pi_fn_cmd" PI_WSL_INTEROP="$pi_fn_marker")
+		check "$pi_fn_shell_name: $pi_fn_cmd gets the PowerShell and System32 dirs appended on WSL" \
+			"$pi_fn_caller:/fake/ps:/fake/sys" "$(pi_fn_field PATH "$pi_fn_res")"
+	done
+	pi_fn_res=$(pi_fn_run "$pi_fn_shell" pi PI_WSL_INTEROP="$pi_fn_marker")
+	check "$pi_fn_shell_name: the caller's PATH is unchanged after running pi" \
+		"$pi_fn_caller" "$(pi_fn_field AFTER "$pi_fn_res")"
+	pi_fn_res=$(pi_fn_run "$pi_fn_shell" pi PI_WSL_INTEROP="$pi_fn_marker" PATH="$pi_fn_ps:$pi_fn_caller")
+	check "$pi_fn_shell_name: pi keeps PATH as is when powershell.exe is already on it" \
+		"$pi_fn_ps:$pi_fn_caller" "$(pi_fn_field PATH "$pi_fn_res")"
+	pi_fn_res=$(pi_fn_run "$pi_fn_shell" pi PI_WSL_INTEROP=/nonexistent)
+	check "$pi_fn_shell_name: pi keeps PATH as is outside WSL" \
+		"$pi_fn_caller" "$(pi_fn_field PATH "$pi_fn_res")"
+	pi_fn_res=$(pi_fn_run "$pi_fn_shell" "pi 'a b' c" PI_WSL_INTEROP="$pi_fn_marker" FAKE_EXIT=7)
+	check "$pi_fn_shell_name: pi propagates the exit code" "7" "$(pi_fn_field RC "$pi_fn_res")"
+	check "$pi_fn_shell_name: pi passes arguments with spaces through unchanged" \
+		"a b,c" "$(pi_fn_field ARG "$pi_fn_res" | paste -sd, -)"
+done
+if pi_fn_zsh=$(command -v zsh); then
+	pi_fn_res=$(env -i HOME="$SANDBOX" PATH="$pi_fn_bin:/usr/bin:/bin" PI_WSL_INTEROP="$pi_fn_marker" \
+		PI_WIN_PS_DIR=/fake/ps PI_WIN_SYSTEM32=/fake/sys \
+		"$pi_fn_zsh" -fc ". \"$DOTFILES_PATH/shell/aliases.sh\"; . \"$DOTFILES_PATH/shell/functions.sh\"; eval 'pigs --x'" 2>&1)
+	check "zsh: pigs reaches gentle-shell with the PowerShell dirs appended" \
+		"$pi_fn_bin:/usr/bin:/bin:/fake/ps:/fake/sys,--x" \
+		"$(pi_fn_field PATH "$pi_fn_res"),$(pi_fn_field ARG "$pi_fn_res")"
+fi
+
+# Extra probes: bash pigs, empty/quoted/glob args, a missing binary, and the
+# defaults that the overrides replace.
+if pi_fn_bash=$(command -v bash); then
+	pi_fn_res=$(env -i HOME="$SANDBOX" PATH="$pi_fn_bin:/usr/bin:/bin" PI_WSL_INTEROP="$pi_fn_marker" \
+		PI_WIN_PS_DIR=/fake/ps PI_WIN_SYSTEM32=/fake/sys PI_WHOAMI_EXE=/nonexistent \
+		"$pi_fn_bash" -c "shopt -s expand_aliases; . \"$DOTFILES_PATH/shell/aliases.sh\"; . \"$DOTFILES_PATH/shell/functions.sh\"; eval 'pigs --x'" 2>&1)
+	check "bash: pigs reaches gentle-shell with the PowerShell dirs appended" \
+		"$pi_fn_bin:/usr/bin:/bin:/fake/ps:/fake/sys,--x" \
+		"$(pi_fn_field PATH "$pi_fn_res"),$(pi_fn_field ARG "$pi_fn_res")"
+fi
+for pi_fn_shell_name in bash zsh; do
+	pi_fn_shell=$(command -v "$pi_fn_shell_name") || continue
+	pi_fn_res=$(pi_fn_run "$pi_fn_shell" "pi '' 'a b' '*' '\$HOME' \"it's\"" PI_WSL_INTEROP="$pi_fn_marker")
+	check "$pi_fn_shell_name: pi passes empty, quoted and glob arguments through unchanged" \
+		",a b,*,\$HOME,it's" "$(pi_fn_field ARG "$pi_fn_res" | paste -sd, -)"
+	pi_fn_res=$(env -i HOME="$SANDBOX" PATH=/usr/bin:/bin PI_WSL_INTEROP="$pi_fn_marker" \
+		"$pi_fn_shell" -c ". \"$DOTFILES_PATH/shell/functions.sh\"; pi x; echo RC=\$?" 2>&1)
+	check "$pi_fn_shell_name: pi returns 127 without a pi binary and does not recurse" \
+		"RC=127" "$(printf '%s\n' "$pi_fn_res" | sed -n '/^RC=/p')"
+done
+pi_fn_defaults=yes
+for pi_fn_default in '/proc/sys/fs/binfmt_misc/WSLInterop' '/run/WSL' '/mnt/c/Windows/System32/whoami.exe' \
+	'/mnt/c/Windows/System32/WindowsPowerShell/v1.0' ; do
+	grep -qF "$pi_fn_default" "$DOTFILES_PATH/shell/functions.sh" || pi_fn_defaults=no
+done
+check "functions.sh defaults point at the real WSL marker, interop dir, whoami.exe and PowerShell dir" \
+	"yes" "$pi_fn_defaults"
+
+# Desktop interop: SSH and herdr sessions inherit the elevated boot-task interop
+# (Windows Session 0, its own clipboard). The wrapper switches Pi to a socket
+# owned by a non-elevated wsl.exe, and warns when there is none.
+if command -v python3 >/dev/null 2>&1; then
+	pi_io_warn="pi: clipboard image paste needs a non-elevated wsl.exe on the Windows desktop (open a WSL tab in Windows Terminal); launching anyway."
+	pi_io_dir="$SANDBOX/pifn/interop"
+	pi_io_only_elev="$SANDBOX/pifn/interop-elevated"
+	pi_io_empty="$SANDBOX/pifn/interop-empty"
+	pi_io_list="$SANDBOX/pifn/elevated-list"
+	pi_io_sentinel="$SANDBOX/pifn/whoami-called"
+	pi_io_err="$SANDBOX/pifn/stderr"
+	mkdir -p "$pi_io_dir" "$pi_io_only_elev" "$pi_io_empty"
+	(cd "$pi_io_dir" && python3 -c 'import socket
+for n in ("10_interop", "20_interop", "30_interop"):
+    socket.socket(socket.AF_UNIX).bind(n)')
+	(cd "$pi_io_only_elev" && python3 -c 'import socket
+for n in ("10_interop", "20_interop"):
+    socket.socket(socket.AF_UNIX).bind(n)')
+	printf '%s\n' "$pi_io_dir/10_interop" "$pi_io_only_elev/10_interop" "$pi_io_only_elev/20_interop" >"$pi_io_list"
+	cat >"$SANDBOX/pifn/whoami.exe" <<'FAKE'
+#!/bin/sh
+: >"$PI_WHOAMI_SENTINEL"
+if grep -qxF "${WSL_INTEROP-}" "$PI_ELEVATED_LIST"; then echo "Mandatory Label\\High Mandatory Level S-1-16-12288"
+else echo "Mandatory Label\\Medium Mandatory Level S-1-16-8192"; fi
+FAKE
+	chmod +x "$SANDBOX/pifn/whoami.exe"
+	# pi_io_run <shell> <command> [VAR=value...]: stdout has the child's lines,
+	# RC and the caller's WSL_INTEROP afterwards; stderr goes to $pi_io_err.
+	pi_io_run() {
+		pi_io_sh="$1" pi_io_command="$2"
+		shift 2
+		case "$pi_io_sh" in */zsh) pi_io_flags=-fc ;; *) pi_io_flags=-c ;; esac
+		env -i HOME="$SANDBOX" PATH="$pi_fn_bin:/usr/bin:/bin" PI_WSL_INTEROP="$pi_fn_marker" \
+			PI_WIN_PS_DIR=/fake/ps PI_WIN_SYSTEM32=/fake/sys PI_WHOAMI_EXE="$SANDBOX/pifn/whoami.exe" \
+			PI_ELEVATED_LIST="$pi_io_list" PI_WHOAMI_SENTINEL="$pi_io_sentinel" \
+			PI_INTEROP_DIR="$pi_io_dir" "$@" \
+			"$pi_io_sh" "$pi_io_flags" ". \"$DOTFILES_PATH/shell/functions.sh\"
+out=\$($pi_io_command)
+rc=\$?
+printf '%s\n' \"\$out\"
+printf 'RC=%s\nAFTER_IO=%s\n' \"\$rc\" \"\${WSL_INTEROP-unset}\"" 2>"$pi_io_err"
+	}
+	for pi_fn_shell_name in bash zsh; do
+		pi_fn_shell=$(command -v "$pi_fn_shell_name") || continue
+		pi_io_elev="$pi_io_dir/10_interop"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_io_elev")
+		check "$pi_fn_shell_name: an elevated inherited interop is replaced by the first non-elevated socket" \
+			"$pi_io_dir/20_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		check "$pi_fn_shell_name: the caller's WSL_INTEROP is unchanged after running pi" \
+			"$pi_io_elev" "$(pi_fn_field AFTER_IO "$pi_fn_res")"
+		check "$pi_fn_shell_name: switching the interop prints nothing on stderr" "" "$(cat "$pi_io_err")"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" "pi a" WSL_INTEROP="$pi_io_only_elev/10_interop" \
+			PI_INTEROP_DIR="$pi_io_only_elev" FAKE_EXIT=9)
+		check "$pi_fn_shell_name: only elevated sockets: warns on stderr" "$pi_io_warn" "$(cat "$pi_io_err")"
+		check "$pi_fn_shell_name: only elevated sockets: the child keeps the inherited interop" \
+			"$pi_io_only_elev/10_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		check "$pi_fn_shell_name: only elevated sockets: the exit code is propagated" "9" "$(pi_fn_field RC "$pi_fn_res")"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_io_dir/20_interop")
+		check "$pi_fn_shell_name: a non-elevated inherited interop is left alone" \
+			"$pi_io_dir/20_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		check "$pi_fn_shell_name: a non-elevated inherited interop prints nothing on stderr" "" "$(cat "$pi_io_err")"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_io_elev" PI_KEEP_INTEROP=1)
+		check "$pi_fn_shell_name: PI_KEEP_INTEROP=1 keeps the elevated inherited interop" \
+			"$pi_io_elev" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		pi_io_outside="$SANDBOX/pifn/whoami-called-outside-wsl-$pi_fn_shell_name"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_io_elev" PI_WSL_INTEROP=/nonexistent \
+			PI_WHOAMI_SENTINEL="$pi_io_outside")
+		pi_io_called=no
+		[ -e "$pi_io_outside" ] && pi_io_called=yes
+		check "$pi_fn_shell_name: outside WSL whoami.exe is never run" "no" "$pi_io_called"
+		check "$pi_fn_shell_name: outside WSL the interop is unchanged" \
+			"$pi_io_elev" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" pi WSL_INTEROP="$pi_io_elev" PI_INTEROP_DIR="$pi_io_empty")
+		check "$pi_fn_shell_name: an empty interop dir only warns (no glob error)" \
+			"$pi_io_warn" "$(cat "$pi_io_err")"
+		# errexit callers: a non-elevated candidate (status 1) must not abort the function.
+		case "$pi_fn_shell_name" in zsh) pi_io_errexit='setopt err_exit' ;; *) pi_io_errexit='set -e' ;; esac
+		pi_fn_res=$(pi_io_run "$pi_fn_shell" "$pi_io_errexit; pi" WSL_INTEROP="$pi_io_elev")
+		check "$pi_fn_shell_name: pi still switches and launches when the caller uses errexit" \
+			"$pi_io_dir/20_interop" "$(pi_fn_field WSL_INTEROP "$pi_fn_res")"
+	done
+	unset pi_io_warn pi_io_dir pi_io_only_elev pi_io_empty pi_io_list pi_io_sentinel pi_io_err pi_io_elev \
+		pi_io_called pi_io_outside pi_io_sh pi_io_command pi_io_flags pi_io_errexit
+	unset -f pi_io_run
+else
+	echo "  SKIP desktop interop checks for the pi functions: python3 is not installed"
+fi
+unset pi_fn_bin pi_fn_ps pi_fn_marker pi_fn_cmd pi_fn_sh pi_fn_command pi_fn_shell pi_fn_shell_name \
+	pi_fn_caller pi_fn_res pi_fn_zsh pi_fn_bash pi_fn_flags pi_fn_defaults pi_fn_default
+unset -f pi_fn_run pi_fn_field
 
 # --- config/wezterm/wezterm.lua: Kitty graphics over SSH domains --------------
 # ConPTY drops Kitty graphics, so every tab must use an SSH domain. The domains
@@ -2170,26 +2376,32 @@ check "wezterm.lua does not set config.ssh_domains" "no" "$wz_sshd"
 # WezTerm's default for both is SpawnTab(CurrentPaneDomain), so default_domain
 # alone would open another iMac tab from the iMac tab.
 if command -v luajit >/dev/null 2>&1; then
-	wz_run=$(luajit - "$wezterm_lua" 2>&1 <<'LUA'
+	wz_mock="$SANDBOX/wezterm-mock.lua"
+	cat >"$wz_mock" <<'LUA'
 local log, h, win, performed = {}, {}, {}, 'none'
+local fail_imac, activations, errors = os.getenv('WZ_FAIL_IMAC'), 0, 0
 local function tab(d)
 	local t = { d = d }
-	function t:activate() win.active = self.d end
+	function t:activate() win.active, activations = self.d, activations + 1 end
 	win.active, log[#log + 1] = d, d
 	return t
 end
-function win:spawn_tab(a) return tab(a.domain.DomainName), nil, self end
+function win:spawn_tab(a)
+	if fail_imac and a.domain.DomainName == 'SSH:sandbox-imac' then error('imac unreachable') end
+	return tab(a.domain.DomainName), nil, self
+end
 local function action(name) return function(arg) return name .. '(' .. tostring(arg) .. ')' end end
 package.preload.wezterm = function()
 	return {
 		config_builder = function() return {} end,
 		on = function(e, f) h[e] = f end,
+		log_error = function() errors = errors + 1 end,
 		action = setmetatable({}, { __index = function(_, k) return action(k) end }),
 		mux = { spawn_window = function(a) return tab(a.domain.DomainName), nil, win end },
 	}
 end
 local cfg = dofile(arg[1])
-h['gui-startup']({})
+local started = pcall(h['gui-startup'], {})
 local plus, ret = 'missing', 'n/a'
 if h['new-tab-button-click'] then
 	local gui = { perform_action = function(_, a) performed = a end }
@@ -2202,11 +2414,19 @@ for _, k in ipairs(cfg.keys or {}) do
 end
 io.write(table.concat(log, ','), '|active=', win.active, '|default=', tostring(cfg.default_domain),
 	'|kitty=', tostring(cfg.enable_kitty_graphics), '|plus=', plus, '|plus_ret=', ret, '|ctrl_shift_t=', key)
+if fail_imac then
+	io.write('|startup_ok=', tostring(started), '|activations=', activations, '|log_errors=', errors)
+end
 LUA
-	)
+	wz_run=$(luajit "$wz_mock" "$wezterm_lua" 2>&1)
 	check "wezterm.lua opens sandbox-wsl (active) then sandbox-imac, and + / CTRL+SHIFT+T open sandbox-wsl from any tab" \
 		"SSH:sandbox-wsl,SSH:sandbox-imac|active=SSH:sandbox-wsl|default=SSH:sandbox-wsl|kitty=true|plus=SpawnTab(DefaultDomain)|plus_ret=false|ctrl_shift_t=SpawnTab(DefaultDomain)" "$wz_run"
-	unset wz_run
+	wz_fail=$(WZ_FAIL_IMAC=1 luajit "$wz_mock" "$wezterm_lua" 2>&1)
+	check "wezterm.lua startup survives an unreachable sandbox-imac: logs it and keeps sandbox-wsl active" \
+		"SSH:sandbox-wsl|active=SSH:sandbox-wsl|default=SSH:sandbox-wsl|kitty=true|plus=SpawnTab(DefaultDomain)|plus_ret=false|ctrl_shift_t=SpawnTab(DefaultDomain)|startup_ok=true|activations=1|log_errors=1" "$wz_fail"
+	unset wz_run wz_fail wz_mock
+else
+	echo "  SKIP wezterm.lua behavior checks: luajit is not installed"
 fi
 unset wezterm_lua wz_wslexe wz_sshd
 unset -f wz_has

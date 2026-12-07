@@ -365,7 +365,8 @@ installed in WSL.
   not define `ssh_domains`, which would hide them.
 - Those aliases run the Windows `herdr --remote` client through ConPTY, so they
   cannot show images. Start `herdr` inside a WezTerm tab instead.
-- If WSL or its sshd is down, new tabs fail to open.
+- If the iMac VM is off, startup logs the error and keeps the WSL tab. If WSL
+  or its sshd is down, there is no window and new tabs fail to open.
 
 Copy it to the Windows home (from WSL). This overwrites an existing
 `%USERPROFILE%\.wezterm.lua`, so back that one up first:
@@ -379,8 +380,34 @@ Over SSH outside herdr, Pi sees no terminal hint and turns images off, so
 `SSH_TTY` is set, `HERDR_ENV` is empty and `PI_IMAGE_PROTOCOL` is not already
 set. This applies to any SSH client, not only WezTerm; set
 `PI_IMAGE_PROTOCOL=none` (or `iterm2` / `auto`) before the shell starts to opt
-out. Inside herdr Pi detects kitty by itself. The iMac VM gets the export after
-`git -C ~/.dotfiles pull` there.
+out; an empty value counts as set and is kept. Inside herdr Pi detects kitty by
+itself. The iMac VM gets the export after `git -C ~/.dotfiles pull` there.
+
+Pasting images in Pi (Ctrl+V / Alt+V) on WSL reads the clipboard through
+`powershell.exe`, looked up by name on `PATH`. A session not started by
+`wsl.exe` (sshd, as every WezTerm SSH tab is) has no Windows `PATH`, and it
+inherits the WSL interop of the boot task, which runs elevated in Windows
+Session 0 with its own clipboard, not the desktop's. So paste silently found no
+image. The `pi` and `gentle-shell` (`pigs`) functions in `shell/functions.sh`
+fix both, on WSL only:
+
+- They append the Windows PowerShell and System32 directories to `PATH` when
+  `powershell.exe` is not already found.
+- If the inherited interop is elevated, they switch to the first interop socket
+  owned by a non-elevated `wsl.exe` (a Windows Terminal tab, Docker Desktop's
+  proxy). So **paste over SSH works only while a non-elevated `wsl.exe` is open
+  on the Windows desktop.** Without one they print `pi: clipboard image paste
+  needs a non-elevated wsl.exe on the Windows desktop (open a WSL tab in Windows
+  Terminal); launching anyway.` and start Pi anyway. `PI_KEEP_INTEROP=1` skips
+  the switch. Windows Terminal sessions are not elevated, so nothing changes
+  there.
+- Both apply to Pi and everything Pi starts (its bash tool, subagents), not to
+  other shells or herdr, which keeps the herdr sound warning below valid (do not
+  put `powershell.exe` on the global `PATH`). The iMac VM (plain Ubuntu) is
+  unaffected.
+
+A keepalive that keeps such a `wsl.exe` open from Windows logon is planned
+separately. Open a new shell or pane and relaunch Pi to pick up the functions.
 
 ---
 
@@ -940,8 +967,9 @@ the shim — installed as `paplay`, the first Linux name herdr picks — fixes b
    that no Windows player can open. The shim converts it with `wslpath` to
    `\\wsl.localhost\<distro>\...`. Never hardcode the distro name — this one is
    called `gentleman`, not `Ubuntu`.
-2. *The PATH.* These dotfiles deliberately strip every `/mnt/c` entry from PATH,
-   so herdr found no player at all and failed with `no mp3-capable audio player
+2. *The PATH.* Sessions not started by `wsl.exe` (sshd, systemd, and herdr
+   started from them) have no `/mnt/c` entries on PATH, so herdr found no
+   player at all and failed with `no mp3-capable audio player
    available` — leaving no trace in `herdr-server.log`, which only ever reports
    `outcome="ok"`.
 
