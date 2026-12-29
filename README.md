@@ -270,6 +270,7 @@ Add `--replace` only to overwrite a profile that differs from the repository.
 |---|---|
 | `.exe` files fail in WSL with `Exec format error` | Starting another WSL instance can drop the Windows interop registration. Run `wsl --shutdown` from PowerShell and open WSL again |
 | Moshi hooks missing | `moshi-hook doctor` (0.4+) lists each agent; `dot self install` reinstalls them |
+| New shells print `compinit: function definition file not found` after a `brew upgrade` | `.zshrc` repairs a stale `FPATH` by itself: open a new shell, or run `unset FPATH; exec zsh` in one that predates the fix |
 | zim modules broken after a restore | In zsh: `rm -r "$DOTFILES_PATH/shell/zsh/.zim"`, then `dot self install` |
 | The restorer said "restored" but a later script never ran | Check `~/dotly.log`: every script logs an `Executing afterinstall` line |
 
