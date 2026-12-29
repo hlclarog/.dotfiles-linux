@@ -5,6 +5,10 @@ MIGRATIONS is cumulative: add a row when a model is superseded and keep the old
 rows. Each reference moves one step, so when a target is superseded again,
 point its older rows at the newest id too. Only add a row after a minimal
 inference with the new id succeeds on this account.
+
+With --if-present a missing registry is a no-op, so the workstation updater can
+run it on machines where Pi profiles were never restored; every other refusal
+still fails.
 """
 
 import json
@@ -17,10 +21,19 @@ import tempfile
 
 KIND = "gentle-pi.agent_model_profiles"
 MIGRATIONS = {
-    "claude-bridge/claude-opus-5": "claude-bridge/claude-opus-5-5",
-    # Sonnet 5.5 needs scripts/patch-pi-claude-bridge-1m to keep Sonnet 5's 1M window.
-    "claude-bridge/claude-sonnet-5": "claude-bridge/claude-sonnet-5-5",
-    "openai-codex/gpt-6-sol": "openai-codex/gpt-6.1-sol",
+    # Opus 5.6, Sonnet 5.6 and Fable 5.2 verified 2026-12-28: OK, and 1M context
+    # natively (pi-claude-bridge already lists them in MEASURED_ONE_M).
+    "claude-bridge/claude-opus-5": "claude-bridge/claude-opus-5-6",
+    "claude-bridge/claude-opus-5-5": "claude-bridge/claude-opus-5-6",
+    "claude-bridge/claude-sonnet-5": "claude-bridge/claude-sonnet-5-6",
+    "claude-bridge/claude-sonnet-5-5": "claude-bridge/claude-sonnet-5-6",
+    "claude-bridge/claude-fable-5": "claude-bridge/claude-fable-5-2",
+    "claude-bridge/claude-fable-5-1": "claude-bridge/claude-fable-5-2",
+    # gpt-6.2-sol and gpt-6.3-astra verified 2026-12-29: OK.
+    "openai-codex/gpt-6-sol": "openai-codex/gpt-6.2-sol",
+    "openai-codex/gpt-6.1-sol": "openai-codex/gpt-6.2-sol",
+    "openai-codex/gpt-6-astra": "openai-codex/gpt-6.3-astra",
+    "openai-codex/gpt-6.2-astra": "openai-codex/gpt-6.3-astra",
 }
 TARGET = Path.home() / ".pi/gentle-ai/profiles.json"
 
@@ -137,9 +150,13 @@ def upgrade():
 
 
 def main():
-    if len(sys.argv) != 1:
-        print("Usage: upgrade-pi-models", file=sys.stderr)
+    args = sys.argv[1:]
+    if args not in ([], ["--if-present"]):
+        print("Usage: upgrade-pi-models [--if-present]", file=sys.stderr)
         return 2
+    if args and not os.path.lexists(TARGET):
+        print("No Pi profile registry; nothing to upgrade.")
+        return 0
     try:
         upgrade()
     except (UnsafeUpgrade, OSError, ValueError, TypeError, OverflowError) as exc:

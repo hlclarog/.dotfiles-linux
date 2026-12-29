@@ -14,11 +14,21 @@ import unittest
 
 SCRIPT = Path(os.environ["UPGRADE_SCRIPT"])
 MIGRATIONS = {
-    "claude-bridge/claude-opus-5": "claude-bridge/claude-opus-5-5",
-    "claude-bridge/claude-sonnet-5": "claude-bridge/claude-sonnet-5-5",
-    "openai-codex/gpt-6-sol": "openai-codex/gpt-6.1-sol",
+    "claude-bridge/claude-opus-5": "claude-bridge/claude-opus-5-6",
+    "claude-bridge/claude-opus-5-5": "claude-bridge/claude-opus-5-6",
+    "claude-bridge/claude-sonnet-5": "claude-bridge/claude-sonnet-5-6",
+    "claude-bridge/claude-sonnet-5-5": "claude-bridge/claude-sonnet-5-6",
+    "claude-bridge/claude-fable-5": "claude-bridge/claude-fable-5-2",
+    "claude-bridge/claude-fable-5-1": "claude-bridge/claude-fable-5-2",
+    "openai-codex/gpt-6-sol": "openai-codex/gpt-6.2-sol",
+    "openai-codex/gpt-6.1-sol": "openai-codex/gpt-6.2-sol",
+    "openai-codex/gpt-6-astra": "openai-codex/gpt-6.3-astra",
+    "openai-codex/gpt-6.2-astra": "openai-codex/gpt-6.3-astra",
 }
-OLD, NEW = "claude-bridge/claude-opus-5", "claude-bridge/claude-opus-5-5"
+OLD, NEW = "claude-bridge/claude-opus-5", "claude-bridge/claude-opus-5-6"
+UNTOUCHED = ("claude-bridge/claude-haiku-4-5", "claude-bridge/claude-sonnet-5-preview",
+             "claude-bridge/claude-mythos-5-2", "openai-codex/gpt-6-luna",
+             "openai-codex/gpt-6.1-terra", "openai-codex/gpt-5.6-sol")
 
 
 class UpgradeTests(unittest.TestCase):
@@ -93,24 +103,19 @@ class UpgradeTests(unittest.TestCase):
         self.assert_no_leak(again)
 
     def test_every_migration_changes_only_exact_references_across_profiles(self):
-        profiles = {
-            "claude-medium": {
-                **{f"sonnet-{i}": {"model": "claude-bridge/claude-sonnet-5", "thinking": "high"} for i in range(11)},
-                **{f"opus-{i}": {"model": "claude-bridge/claude-opus-5-5", "thinking": "max"} for i in range(6)},
-                "haiku": {"model": "claude-bridge/claude-haiku-4-5", "thinking": "medium"},
-                "similar": {"model": "claude-bridge/claude-sonnet-5-preview", "thinking": "low"},
-            },
-            "codex-high": {
-                **{f"sol-{i}": {"model": "openai-codex/gpt-6-sol", "thinking": "xhigh"} for i in range(16)},
-                **{f"astra-{i}": {"model": "openai-codex/gpt-6-astra", "thinking": "xhigh"} for i in range(10)},
-                "luna": {"model": "openai-codex/gpt-6-luna", "thinking": "high"},
-                "older": {"model": "openai-codex/gpt-5.6-sol", "thinking": "high"},
-            },
-        }
+        # Three roles per superseded id, split across two profiles, plus ids
+        # that must survive untouched (current, older, unrelated or similar).
+        profiles = {"claude-medium": {}, "codex-high": {}}
+        for index, old in enumerate(MIGRATIONS):
+            for copy in range(3):
+                name = "claude-medium" if copy < 2 else "codex-high"
+                profiles[name][f"role-{index}-{copy}"] = {"model": old, "thinking": "high"}
+        for index, model in enumerate(UNTOUCHED):
+            profiles["codex-high"][f"keep-{index}"] = {"model": model, "thinking": "medium"}
         before = self.seed(self.registry(profiles=profiles, active="claude-medium"))
         result = self.run_upgrade()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("27", result.stdout)
+        self.assertIn(f"Updated {3 * len(MIGRATIONS)} model references", result.stdout)
         self.assert_no_leak(result)
         expected = json.loads(before)
         for profile in expected["profiles"].values():
@@ -144,6 +149,31 @@ class UpgradeTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.target.exists())
         self.assert_no_leak(result)
+
+    def test_if_present_skips_a_missing_registry_without_creating_it(self):
+        result = self.run_upgrade("--if-present")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "No Pi profile registry; nothing to upgrade.\n")
+        self.assertEqual(result.stderr, "")
+        self.assertFalse(self.target.parent.exists())
+
+    def test_if_present_upgrades_an_existing_registry(self):
+        before = self.seed(self.registry(profiles={"current": {
+            "role": {"model": OLD, "thinking": "max"}}}))
+        result = self.run_upgrade("--if-present")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Updated 1 model references", result.stdout)
+        self.assertEqual(json.loads(self.target.read_bytes())["profiles"]["current"]["role"]["model"], NEW)
+        self.assertEqual([b.read_bytes() for b in self.backups()], [before])
+
+    def test_if_present_still_refuses_a_malformed_registry(self):
+        self.target.parent.mkdir(parents=True)
+        self.target.write_bytes(b"{broken")
+        result = self.run_upgrade("--if-present")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Upgrade refused", result.stderr)
+        self.assertEqual(self.target.read_bytes(), b"{broken")
+        self.assertEqual(self.backups(), [])
 
     def test_malformed_or_unsupported_registry_refused_without_backup(self):
         self.target.parent.mkdir(parents=True)
@@ -184,7 +214,8 @@ class UpgradeTests(unittest.TestCase):
     def test_reject_every_argument_before_touching_registry(self):
         before = self.seed(self.registry(profiles={"current": {
             "role": {"model": OLD, "thinking": "max"}}}))
-        for args in (("--help",), ("--force",), (str(self.root / "other"),), ("--",)):
+        for args in (("--help",), ("--force",), (str(self.root / "other"),), ("--",),
+                     ("--if-present", "--if-present"), ("--if-present", "--force")):
             with self.subTest(args=args):
                 result = self.run_upgrade(*args)
                 self.assertNotEqual(result.returncode, 0)

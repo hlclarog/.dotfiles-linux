@@ -1,43 +1,43 @@
 {
   "model_profiles": {
     "jd-judge-a": {
-      "model": "claude-bridge/claude-opus-5-5",
+      "model": "claude-bridge/claude-opus-5-6",
       "effort": "max"
     },
     "jd-judge-b": {
-      "model": "claude-bridge/claude-fable-5-1",
+      "model": "claude-bridge/claude-fable-5-2",
       "effort": "max"
     },
     "jd-fix-agent": {
-      "model": "claude-bridge/claude-sonnet-5-5",
+      "model": "claude-bridge/claude-sonnet-5-6",
       "effort": "high"
     },
     "gentle-ai-explore": {
-      "model": "claude-bridge/claude-sonnet-5-5",
+      "model": "claude-bridge/claude-sonnet-5-6",
       "effort": "high"
     },
     "gentle-ai-verify": {
-      "model": "claude-bridge/claude-opus-5-5",
+      "model": "claude-bridge/claude-opus-5-6",
       "effort": "max"
     },
     "gentle-ai-worker": {
-      "model": "claude-bridge/claude-sonnet-5-5",
+      "model": "claude-bridge/claude-sonnet-5-6",
       "effort": "high"
     },
     "review-readability": {
-      "model": "claude-bridge/claude-sonnet-5-5",
+      "model": "claude-bridge/claude-sonnet-5-6",
       "effort": "high"
     },
     "review-reliability": {
-      "model": "claude-bridge/claude-sonnet-5-5",
+      "model": "claude-bridge/claude-sonnet-5-6",
       "effort": "high"
     },
     "review-resilience": {
-      "model": "claude-bridge/claude-sonnet-5-5",
+      "model": "claude-bridge/claude-sonnet-5-6",
       "effort": "high"
     },
     "review-risk": {
-      "model": "claude-bridge/claude-sonnet-5-5",
+      "model": "claude-bridge/claude-sonnet-5-6",
       "effort": "high"
     }
   }

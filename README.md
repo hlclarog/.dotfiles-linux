@@ -153,11 +153,15 @@ dot self install                                     # re-run every restoration 
 ~/.dotfiles/scripts/post-restore-secrets --check     # anything left to do by hand
 ~/.dotfiles/scripts/bootstrap-linux --check          # Linux servers: system-level settings
 up                                                   # update every package manager (brew, npm, cargo...)
-upall                                                # packages, Pi core/extensions/models, local bridge patch, agent integrations
+upall                                                # packages, Pi core/extensions/models, local bridge patch, Pi profile models, agent integrations
 ```
 
 `upall` runs updates serially and stops at the first failure; it does not pull
-Git changes or migrate Pi profiles. Pinned Pi extensions may not be upgraded
+Git changes. Its `Pi profile models` stage runs `scripts/upgrade-pi-models
+--if-present`, which moves superseded model ids in the local Pi profile
+registry to their newest version (skipped when Pi profiles were never
+restored); it never adds or rewrites profiles, so restart Pi and reapply the
+active profile with `/gentle:profiles` afterwards. Pinned Pi extensions may not be upgraded
 by `pi update --extensions`. The bridge patch is a local 1M-context
 workaround, not an upstream fix; restart Pi after package updates to load
 changes. After package updates, `upall` also warns if a Homebrew-managed Herdr

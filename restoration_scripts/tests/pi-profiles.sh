@@ -362,7 +362,7 @@ class RestoreTests(unittest.TestCase):
             shutil.copyfile(SOURCE_DIR / filename, isolated / f"config/pi/{filename}")
         source = isolated / "config/pi/codex-high.json"
         data = json.loads(source.read_text())
-        data["orchestrator"] = {"model": "claude-bridge/claude-opus-5-5", "thinking": "max"}
+        data["orchestrator"] = {"model": "claude-bridge/claude-opus-5-6", "thinking": "max"}
         source.write_text(json.dumps(data))
         result = self.run_restore(script)
         self.assertNotEqual(result.returncode, 0)
@@ -372,8 +372,8 @@ class RestoreTests(unittest.TestCase):
         self.assert_safe_output(result)
 
     def test_high_profiles_exact_contents_and_canonical_order(self):
-        fable = "claude-bridge/claude-fable-5-1"
-        opus = "claude-bridge/claude-opus-5-5"
+        fable = "claude-bridge/claude-fable-5-2"
+        opus = "claude-bridge/claude-opus-5-6"
         fable_roles = {"jd-judge-b", "jd-fix-agent"}
         expected_claude_high = {
             role: {"model": fable if role in fable_roles else opus, "thinking": "max"}
@@ -382,8 +382,8 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(list(self.profiles["claude-high"].keys()), CANONICAL_ORDER)
         self.assertEqual(self.profiles["claude-high"], expected_claude_high)
 
-        astra = "openai-codex/gpt-6-astra"
-        sol = "openai-codex/gpt-6.1-sol"
+        astra = "openai-codex/gpt-6.3-astra"
+        sol = "openai-codex/gpt-6.2-sol"
         astra_roles = {"jd-judge-a", "jd-judge-b", "review-refuter", "review-validator", "gentle-ai-verify"}
         expected_codex_high = {
             role: {"model": astra if role in astra_roles else sol, "thinking": "max"}
@@ -396,15 +396,15 @@ class RestoreTests(unittest.TestCase):
         # A max orchestrator drained the 5-hour subscription window with no
         # visible quality gain; only the *-high profiles run it at max.
         self.assertEqual(self.profiles["claude-medium"]["orchestrator"], {
-            "model": "claude-bridge/claude-opus-5-5", "thinking": "high",
+            "model": "claude-bridge/claude-opus-5-6", "thinking": "high",
         })
         self.assertEqual(self.profiles["claude-low"]["orchestrator"], {
-            "model": "claude-bridge/claude-opus-5-5", "thinking": "high",
+            "model": "claude-bridge/claude-opus-5-6", "thinking": "high",
         })
 
     def test_medium_low_codex_profiles_route_cheap_roles_to_terra(self):
-        astra = "openai-codex/gpt-6-astra"
-        sol = "openai-codex/gpt-6.1-sol"
+        astra = "openai-codex/gpt-6.3-astra"
+        sol = "openai-codex/gpt-6.2-sol"
         terra = "openai-codex/gpt-6.1-terra"
         luna = "openai-codex/gpt-6-luna"
         expected_medium = {
