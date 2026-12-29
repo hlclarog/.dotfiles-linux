@@ -19,6 +19,17 @@ else
 fi
 [[ -n $BREW_BIN ]] && eval "$($BREW_BIN/brew shellenv)"
 
+# `brew shellenv` exports FPATH, which holds zsh's versioned Cellar path. A
+# long-lived process (the herdr server) keeps that value after `brew upgrade
+# zsh` deletes the directory, and every shell it starts then fails with
+# "compinit: function definition file not found". So: never export it, drop
+# inherited directories that are gone, and if zsh's own functions went with
+# them, ask a clean zsh for its default path.
+typeset +x FPATH
+fpath=(${^fpath}(N-/))
+() { (( $# )) } ${^fpath}/compinit(N) ||
+	fpath+=(${(f)"$(env -u FPATH zsh -fc 'print -l $fpath')"})
+
 source_if_exists() { [[ -f "$1" ]] && source "$1" }
 
 # ------------------------------------------------------------------------------
