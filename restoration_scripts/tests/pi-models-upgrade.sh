@@ -224,5 +224,73 @@ class UpgradeTests(unittest.TestCase):
                 self.assert_no_leak(result)
 
 
+    def test_if_present_refuses_an_unreadable_registry_directory(self):
+        self.seed(self.registry(profiles={"current": {"role": {"model": OLD, "thinking": "max"}}}))
+        self.target.parent.chmod(0)
+        self.addCleanup(self.target.parent.chmod, 0o700)
+        if os.access(self.target.parent, os.R_OK | os.X_OK):
+            self.skipTest("running with privileges that bypass directory permissions")
+        result = self.run_upgrade("--if-present")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("Upgrade refused", result.stderr)
+
+    def test_script_table_matches_spec_and_targets_are_final(self):
+        import ast
+        tree = ast.parse(SCRIPT.read_text())
+        node = next(n for n in tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", None) == "MIGRATIONS" for t in n.targets))
+        keys = [ast.literal_eval(k) for k in node.value.keys]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(ast.literal_eval(node.value), MIGRATIONS)
+        self.assertFalse(set(MIGRATIONS.values()) & set(MIGRATIONS))
+
+    def test_if_present_still_refuses_symlinks_including_dangling(self):
+        self.target.parent.mkdir(parents=True)
+        destination, missing = self.root / "unrelated.json", self.root / "missing.json"
+        before = (json.dumps(self.registry(profiles={"current": {
+            "role": {"model": OLD, "thinking": "max"}}})) + "\n").encode()
+        destination.write_bytes(before)
+        for link_to in (destination, missing):
+            with self.subTest(link_to=link_to.name):
+                self.target.symlink_to(link_to)
+                result = self.run_upgrade("--if-present")
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn("Upgrade refused", result.stderr)
+                self.assertTrue(self.target.is_symlink())
+                self.assertEqual(destination.read_bytes(), before)
+                self.assertFalse(missing.exists())
+                self.assertEqual(self.backups(), [])
+                self.target.unlink()
+
+    def test_rejected_arguments_exit_2_with_usage_even_without_registry(self):
+        for args in (("--if-present", "--force"), ("--force",), ("--if-present", "--if-present"),
+                     ("--if-present=1",), ("",), ("--", "--if-present")):
+            with self.subTest(args=args):
+                result = self.run_upgrade(*args)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertEqual(result.stderr, "Usage: upgrade-pi-models [--if-present]\n")
+                self.assertFalse(self.target.parent.exists())
+
+    def test_without_flag_missing_registry_is_refused_with_exit_1(self):
+        result = self.run_upgrade()
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(result.stderr, "Upgrade refused: Registry is missing, unreadable or malformed; inspect it manually.\n")
+        self.assertFalse(self.target.parent.exists())
+
+    def test_repository_profile_snapshots_hold_no_superseded_id(self):
+        config = SCRIPT.parent.parent / "config/pi"
+        def strings(node):
+            if isinstance(node, dict):
+                for value in node.values(): yield from strings(value)
+            elif isinstance(node, list):
+                for value in node: yield from strings(value)
+            elif isinstance(node, str):
+                yield node
+        for path in [*sorted(config.glob("*.json")), config / "agent/subagents.json"]:
+            with self.subTest(path=path.name):
+                self.assertFalse(set(strings(json.loads(path.read_text()))) & set(MIGRATIONS))
+        settings = json.loads((config / "agent/settings.json").read_text())
+        self.assertNotIn(f"{settings['defaultProvider']}/{settings['defaultModel']}", MIGRATIONS)
+
 unittest.main(verbosity=2)
 PY

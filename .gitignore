@@ -13,3 +13,4 @@ config/nvim/.luarc.json
 # Dotly's restorer installs Zim inside the linked zsh config. Generated,
 # not configuration.
 shell/zsh/.zim/
+__pycache__/
