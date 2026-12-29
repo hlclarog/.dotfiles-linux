@@ -154,9 +154,14 @@ def main():
     if args not in ([], ["--if-present"]):
         print("Usage: upgrade-pi-models [--if-present]", file=sys.stderr)
         return 2
-    if args and not os.path.lexists(TARGET):
-        print("No Pi profile registry; nothing to upgrade.")
-        return 0
+    if args:
+        try:
+            TARGET.lstat()
+        except FileNotFoundError:
+            print("No Pi profile registry; nothing to upgrade.")
+            return 0
+        except OSError:
+            pass  # Unreadable or unsafe: let upgrade() refuse it.
     try:
         upgrade()
     except (UnsafeUpgrade, OSError, ValueError, TypeError, OverflowError) as exc:

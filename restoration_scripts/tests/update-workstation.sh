@@ -190,4 +190,28 @@ done
         fail "integrations without Herdr: unexpected output: $output"
     [[ -z "$(ls -A "$tmp_home")" ]] || fail 'integrations without Herdr wrote into HOME'
 )
+# The real updater on a machine where Pi profiles were never restored: fake
+# dot/pi, disposable HOME, PATH without Herdr, Codex or brew. The profile-models
+# stage must skip cleanly and create nothing; a malformed registry must stop it.
+(
+    sandbox=$(mktemp -d)
+    trap 'rm -rf -- "$sandbox"' EXIT
+    mkdir -p "$sandbox/bin" "$sandbox/home"
+    printf '#!/bin/sh\nexit 0\n' >"$sandbox/bin/dot"
+    printf '#!/bin/sh\nexit 0\n' >"$sandbox/bin/pi"
+    chmod +x "$sandbox/bin/dot" "$sandbox/bin/pi"
+    status=0
+    output=$(cd / && env -i HOME="$sandbox/home" PATH="$sandbox/bin:/usr/bin:/bin" "$SCRIPT" 2>&1) || status=$?
+    [[ "$status" == 0 ]] || fail "real updater without profiles exited $status: $output"
+    [[ "$output" == *$'stage:Pi profile models\nNo Pi profile registry; nothing to upgrade.\nstage:Agent integrations\n'* ]] ||
+        fail "real updater: unexpected profile-models stage: $output"
+    [[ -z "$(ls -A "$sandbox/home")" ]] || fail 'real updater wrote into a HOME without profiles'
+    mkdir -p "$sandbox/home/.pi/gentle-ai"
+    printf '{broken' >"$sandbox/home/.pi/gentle-ai/profiles.json"
+    status=0
+    output=$(cd / && env -i HOME="$sandbox/home" PATH="$sandbox/bin:/usr/bin:/bin" "$SCRIPT" 2>&1) || status=$?
+    [[ "$status" == 1 ]] || fail "real updater with a malformed registry exited $status: $output"
+    [[ "$output" == *'stage:Pi profile models failed (exit 1)'* && "$output" != *'stage:Agent integrations'* ]] ||
+        fail "real updater did not stop at profile models: $output"
+)
 printf 'update-workstation mock tests passed\n'

@@ -160,7 +160,7 @@ upall                                                # packages, Pi core/extensi
 Git changes. Its `Pi profile models` stage runs `scripts/upgrade-pi-models
 --if-present`, which moves superseded model ids in the local Pi profile
 registry to their newest version (skipped when Pi profiles were never
-restored); it never adds or rewrites profiles, so restart Pi and reapply the
+restored); it only rewrites model ids and never adds profiles, so restart Pi and reapply the
 active profile with `/gentle:profiles` afterwards. Pinned Pi extensions may not be upgraded
 by `pi update --extensions`. The bridge patch is a local 1M-context
 workaround, not an upstream fix; restart Pi after package updates to load
