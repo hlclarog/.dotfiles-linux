@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Update installed packages and Pi, reapply the local Claude bridge workaround,
-# then refresh Herdr's agent integrations (and moshi-hook after them).
+# migrate superseded Pi profile models, then refresh Herdr's agent integrations
+# (and moshi-hook after them).
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -53,6 +54,9 @@ run_stage 'Pi core' pi update || exit $?
 run_stage 'Pi extensions' pi update --extensions || exit $?
 run_stage 'Pi model catalog' pi update --models || exit $?
 run_stage 'Claude bridge 1M patch' "$script_dir/patch-pi-claude-bridge-1m" || exit $?
+# Move superseded model ids in the Pi profile registry to their newest version;
+# a no-op when nothing is superseded or Pi profiles were never restored.
+run_stage 'Pi profile models' "$script_dir/upgrade-pi-models" --if-present || exit $?
 # Last, because any agent-tool upgrade above can leave Herdr's integrations
 # outdated. The script is written to be sourced (it returns early when Herdr is
 # absent), so source it in a child Bash rather than executing it.

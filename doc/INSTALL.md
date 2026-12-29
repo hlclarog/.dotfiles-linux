@@ -310,7 +310,9 @@ still routes them by name.
 
 ### Upgrade the models in an existing Pi registry
 
-When a model is superseded, close Pi and run:
+`upall` runs this migration on every machine (WSL and each VM) as its
+`Pi profile models` stage, so pulling the dotfiles and running `upall` is
+enough. To run it by hand, close Pi and run:
 
 ```bash
 cd "$HOME/.dotfiles"
@@ -318,10 +320,13 @@ cd "$HOME/.dotfiles"
 ```
 
 It replaces the exact old references listed in its `MIGRATIONS` table (Opus 5
--> Opus 5.5, Sonnet 5 -> Sonnet 5.5, `gpt-6-sol` -> `gpt-6.1-sol`) across every
-profile, without changing thinking levels, other models or the active profile,
-and saves a private backup when it makes changes. It is a no-op once nothing
-old remains, and it cannot create a fresh Pi registry. Afterwards, restart Pi
+and 5.5 -> Opus 5.6, Sonnet 5 and 5.5 -> Sonnet 5.6, Fable 5 and 5.1 -> Fable
+5.2, `gpt-6-sol` and `gpt-6.1-sol` -> `gpt-6.2-sol`, `gpt-6-astra` and
+`gpt-6.2-astra` -> `gpt-6.3-astra`) across every profile, without changing
+thinking levels, other models or the active profile, and saves a private
+backup when it makes changes. It is a no-op once nothing old remains, and it
+cannot create a fresh Pi registry: without `--if-present` (the flag `upall`
+passes) a missing registry is refused, with it the run is skipped. Afterwards, restart Pi
 and reapply the active profile with `/gentle:profiles`: that is what rewrites
 `models.json`, the agent frontmatter, `subagents.json` and the orchestrator
 model from the updated registry.
@@ -331,7 +336,8 @@ model from the updated registry.
 `pi-claude-bridge` only requests the 1M window for the ids in its
 `MEASURED_ONE_M` list and silently runs every other model at 200K; it has no
 setting to opt a model in. Sonnet 5.5 was measured at 1M on this account but
-is not in that list yet, so script 08 runs:
+is not in that list yet, so script 08 runs (Opus 5.6, Sonnet 5.6 and Fable 5.2
+are already in the upstream list and need no patch):
 
 ```bash
 "$HOME/.dotfiles/scripts/patch-pi-claude-bridge-1m"

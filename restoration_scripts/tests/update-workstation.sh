@@ -7,6 +7,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SCRIPT="$ROOT/scripts/update-workstation"
 PATCH="$ROOT/scripts/patch-pi-claude-bridge-1m"
+MODELS="$ROOT/scripts/upgrade-pi-models"
 INTEGRATIONS="$ROOT/restoration_scripts/12-agent-integrations.sh"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
@@ -23,7 +24,7 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 # A path-named Bash function intercepts the patch invocation, even though the
 # production script uses an absolute path. No fake executable or live HOME needed.
 run_case() (
-    local failure=$1 cwd=$2 herdr_case=${3:-absent} safe_patch safe_integrations
+    local failure=$1 cwd=$2 herdr_case=${3:-absent} safe_patch safe_models safe_integrations
     cd "$cwd"
     command() {
         if [[ "$1" == -v && "$2" == herdr ]]; then
@@ -79,6 +80,10 @@ run_case() (
         printf 'call:patch %s\n' "$*"
         [[ "$failure" != patch ]]
     }
+    models_mock() {
+        printf 'call:models %s\n' "$*"
+        [[ "$failure" != profile-models ]]
+    }
     # The integrations script returns early when Herdr is absent, so it must be
     # sourced in a child Bash; only that exact invocation is accepted.
     bash() {
@@ -90,6 +95,8 @@ run_case() (
     git() { fail 'updater must not run git'; }
     printf -v safe_patch '%q' "$PATCH"
     eval "function $safe_patch() { patch_mock \"\$@\"; }"
+    printf -v safe_models '%q' "$MODELS"
+    eval "function $safe_models() { models_mock \"\$@\"; }"
     # Executing the integrations script directly must never reach the real one.
     printf -v safe_integrations '%q' "$INTEGRATIONS"
     eval "function $safe_integrations() { fail 'integrations must be sourced in a child Bash'; }"
@@ -105,6 +112,7 @@ expected=(
     'stage:Pi extensions' 'call:pi update --extensions'
     'stage:Pi model catalog' 'call:pi update --models'
     'stage:Claude bridge 1M patch' 'call:patch '
+    'stage:Pi profile models' 'call:models --if-present'
     'stage:Agent integrations' "call:agent-integrations $INTEGRATIONS"
     'Workstation update complete.'
 )
@@ -122,7 +130,8 @@ check_case() {
             extensions) count=6; [[ "$status" == 17 ]] || fail "extensions exited $status" ;;
             models) count=8; [[ "$status" == 17 ]] || fail "models exited $status" ;;
             patch) count=10; [[ "$status" == 1 ]] || fail "patch exited $status" ;;
-            integrations) count=12; [[ "$status" == 1 ]] || fail "integrations exited $status" ;;
+            profile-models) count=12; [[ "$status" == 1 ]] || fail "profile-models exited $status" ;;
+            integrations) count=14; [[ "$status" == 1 ]] || fail "integrations exited $status" ;;
         esac
         [[ "$output" == *"failed"* ]] || fail "$failure did not report failure: $output"
         [[ "$output" != *'Workstation update complete.'* ]] || fail "$failure claimed success"
@@ -142,7 +151,7 @@ check_case() {
 }
 
 check_case none /  # resolved patch path must not depend on the current directory
-for failure in dot core extensions models patch integrations; do
+for failure in dot core extensions models patch profile-models integrations; do
     check_case "$failure" /
 done
 
