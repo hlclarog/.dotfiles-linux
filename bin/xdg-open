@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# xdg-open for WSL, which ships none. Pi's fullscreen mode opens a clicked link
+# by spawning `xdg-open <target>`; without it the click silently does nothing.
+# Here the link goes to the Windows default browser through rundll32.exe (what
+# Pi itself uses on Windows; no cmd.exe, so & ? # in a URL are not reparsed).
+#
+# SSH sessions inherit the WSL interop of the boot task, which is elevated and
+# runs in Windows Session 0: a browser started there would be invisible and run
+# as administrator. shell/functions.sh finds a desktop interop instead; without
+# one nothing is opened. PI_KEEP_INTEROP=1 skips that and uses the inherited one.
+# Outside WSL this defers to the next xdg-open on PATH. PI_WSL_INTEROP,
+# XDG_OPEN_RUNDLL32 and XDG_OPEN_FUNCTIONS are test overrides.
+set -u
+
+self=$(readlink -f "${BASH_SOURCE[0]}")
+
+if [[ ! -e ${PI_WSL_INTEROP:-/proc/sys/fs/binfmt_misc/WSLInterop} ]]; then
+	# exec keeps the pid, so seeing our own means another copy of this script
+	# already deferred to us: stop instead of exec'ing each other forever.
+	if [[ ${XDG_OPEN_SHIM_PID:-} != "$$" ]]; then
+		IFS=: read -r -a path_dirs <<<"${PATH:-}"
+		for dir in "${path_dirs[@]}"; do
+			candidate=$dir/xdg-open
+			[[ -n $dir && -f $candidate && -x $candidate ]] || continue
+			[[ $(readlink -f "$candidate") == "$self" ]] && continue
+			# shellcheck disable=SC2093 # exec is the point; the loop only ends when none is found
+			XDG_OPEN_SHIM_PID=$$ exec "$candidate" "$@"
+		done
+	fi
+	echo 'xdg-open: no opener available' >&2
+	exit 3
+fi
+
+if [[ $# -ne 1 || -z $1 ]]; then
+	echo 'Usage: xdg-open URL' >&2
+	exit 1
+fi
+target=$1
+
+# FileProtocolHandler runs whatever the target resolves to: executables, custom
+# protocol handlers, file:// and SMB paths. Clicked links can come from untrusted
+# text, so only web and mail links, on one line, are handed to Windows. The
+# spelled-out classes keep locale case folding (U+017F as s) out of the match.
+link='^([Hh][Tt][Tt][Pp][Ss]?://|[Mm][Aa][Ii][Ll][Tt][Oo]:)'
+if [[ $target == *[[:cntrl:]]* || ! $target =~ $link ]]; then
+	printf 'xdg-open: on WSL only http, https and mailto links are opened, not %q\n' "$target" >&2
+	exit 2
+fi
+
+# A deep \\wsl.localhost working directory breaks Windows programs.
+cd / || exit 4
+
+if [[ -z ${PI_KEEP_INTEROP:-} ]]; then
+	functions=${XDG_OPEN_FUNCTIONS:-${self%/*}/../shell/functions.sh}
+	elevated=2 # 0 elevated, 1 not elevated, 2 unknown
+	# shellcheck source=/dev/null
+	if [[ -r $functions ]] && . "$functions"; then
+		# shellcheck disable=SC2016 # expanded by the inner sh, with the chosen interop
+		socket=$(_pi_with_windows_powershell sh -c 'printf %s "${WSL_INTEROP-}"' 2>/dev/null)
+		[[ -z $socket ]] || export WSL_INTEROP=$socket
+		_pi_interop_elevated "${PI_WHOAMI_EXE:-/mnt/c/Windows/System32/whoami.exe}" ""
+		elevated=$?
+	fi
+	if [[ $elevated -ne 1 ]]; then
+		echo 'xdg-open: no Windows desktop session to open the link in (run scripts/setup-wsl-desktop-interop --start, or open a WSL tab in Windows Terminal)' >&2
+		exit 4
+	fi
+fi
+
+# Interop forwards stdin, so close it.
+exec "${XDG_OPEN_RUNDLL32:-/mnt/c/Windows/System32/rundll32.exe}" url.dll,FileProtocolHandler "$target" </dev/null
