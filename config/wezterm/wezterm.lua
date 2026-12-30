@@ -27,6 +27,28 @@ config.keys = {
   { key = 'T', mods = 'CTRL|SHIFT', action = wezterm.action.SpawnTab 'DefaultDomain' },
 }
 
+-- Ctrl+click opens links, also inside herdr and Pi, which turn on mouse
+-- reporting and so get plain clicks. The defaults stay (disable_default_mouse_bindings
+-- is not set; there is no default Ctrl+Left), and bypass_mouse_reporting_modifiers
+-- stays at SHIFT, which is for selecting text there. The Down is a no-op so it
+-- neither starts a selection nor reaches the app. hyperlink_rules is not set:
+-- WezTerm's defaults already match plain URLs next to OSC 8 links.
+config.mouse_bindings = {}
+for _, reporting in ipairs { false, true } do
+  table.insert(config.mouse_bindings, {
+    event = { Up = { streak = 1, button = 'Left' } },
+    mods = 'CTRL',
+    mouse_reporting = reporting,
+    action = wezterm.action.OpenLinkAtMouseCursor,
+  })
+  table.insert(config.mouse_bindings, {
+    event = { Down = { streak = 1, button = 'Left' } },
+    mods = 'CTRL',
+    mouse_reporting = reporting,
+    action = wezterm.action.Nop,
+  })
+end
+
 wezterm.on('new-tab-button-click', function(window, pane, button, default_action)
   if button ~= 'Left' then
     return true -- keep WezTerm's default for other buttons

@@ -2153,8 +2153,25 @@ if command -v zsh >/dev/null 2>&1; then
 		"$(pi_proto_b SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" PI_IMAGE_PROTOCOL=)"
 	check ".zshenv distinguishes an unset PI_IMAGE_PROTOCOL (kitty) over SSH" "[kitty]" \
 		"$(pi_proto_b SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22")"
+	pi_hyperlinks() {
+		env -i HOME="$SANDBOX" PATH=/usr/bin:/bin "$@" \
+			"$pi_zsh" -fc ". \"$ZSHENV\"; print -r -- \"[\${PI_HYPERLINKS-unset}]\"" 2>/dev/null
+	}
+	check ".zshenv exports PI_HYPERLINKS=1 over SSH outside herdr" "[1]" \
+		"$(pi_hyperlinks SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22")"
+	check ".zshenv exports PI_HYPERLINKS=1 when only SSH_TTY is set" "[1]" \
+		"$(pi_hyperlinks SSH_TTY=/dev/pts/1)"
+	check ".zshenv leaves PI_HYPERLINKS unset over SSH inside herdr" "[unset]" \
+		"$(pi_hyperlinks SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" HERDR_ENV=1)"
+	check ".zshenv leaves PI_HYPERLINKS unset outside SSH" "[unset]" "$(pi_hyperlinks)"
+	check ".zshenv keeps an explicit PI_HYPERLINKS=0 over SSH" "[0]" \
+		"$(pi_hyperlinks SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" PI_HYPERLINKS=0)"
+	check ".zshenv keeps an explicitly empty PI_HYPERLINKS over SSH" "[]" \
+		"$(pi_hyperlinks SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" PI_HYPERLINKS=)"
+	check ".zshenv sets PI_HYPERLINKS and PI_IMAGE_PROTOCOL independently" "[1]" \
+		"$(pi_hyperlinks SSH_CONNECTION="10.0.0.1 5000 10.0.0.2 22" PI_IMAGE_PROTOCOL=none)"
 	unset ZSHENV pi_zsh
-	unset -f pi_proto pi_proto_b
+	unset -f pi_proto pi_proto_b pi_hyperlinks
 fi
 
 # --- shell/functions.sh: powershell.exe on PATH for Pi only -------------------
@@ -2459,7 +2476,14 @@ function win:spawn_tab(a)
 	if fail_imac and a.domain.DomainName == 'SSH:sandbox-imac' then error('imac unreachable') end
 	return tab(a.domain.DomainName), nil, self
 end
-local function action(name) return function(arg) return name .. '(' .. tostring(arg) .. ')' end end
+-- Actions are callable tables: called (SpawnTab 'x') they give "SpawnTab(x)",
+-- bare (Nop) they stringify to their name.
+local function action(name)
+	return setmetatable({}, {
+		__call = function(_, arg) return name .. '(' .. tostring(arg) .. ')' end,
+		__tostring = function() return name end,
+	})
+end
 package.preload.wezterm = function()
 	return {
 		config_builder = function() return {} end,
@@ -2483,6 +2507,18 @@ for _, k in ipairs(cfg.keys or {}) do
 end
 io.write(table.concat(log, ','), '|active=', win.active, '|default=', tostring(cfg.default_domain),
 	'|kitty=', tostring(cfg.enable_kitty_graphics), '|plus=', plus, '|plus_ret=', ret, '|ctrl_shift_t=', key)
+if os.getenv('WZ_MOUSE') then
+	local rows = {}
+	for _, b in ipairs(cfg.mouse_bindings or {}) do
+		for kind, e in pairs(b.event) do
+			rows[#rows + 1] = table.concat({ tostring(b.mouse_reporting), kind, e.streak, e.button, b.mods,
+				tostring(b.action) }, ':')
+		end
+	end
+	table.sort(rows)
+	io.write('|mouse=', table.concat(rows, ';'), '|disable_default=', tostring(cfg.disable_default_mouse_bindings),
+		'|bypass=', tostring(cfg.bypass_mouse_reporting_modifiers))
+end
 if fail_imac then
 	io.write('|startup_ok=', tostring(started), '|activations=', activations, '|log_errors=', errors)
 end
@@ -2493,7 +2529,12 @@ LUA
 	wz_fail=$(WZ_FAIL_IMAC=1 luajit "$wz_mock" "$wezterm_lua" 2>&1)
 	check "wezterm.lua startup survives an unreachable sandbox-imac: logs it and keeps sandbox-wsl active" \
 		"SSH:sandbox-wsl|active=SSH:sandbox-wsl|default=SSH:sandbox-wsl|kitty=true|plus=SpawnTab(DefaultDomain)|plus_ret=false|ctrl_shift_t=SpawnTab(DefaultDomain)|startup_ok=true|activations=1|log_errors=1" "$wz_fail"
-	unset wz_run wz_fail wz_mock
+	wz_mouse=$(WZ_MOUSE=1 luajit "$wz_mock" "$wezterm_lua" 2>&1)
+	wz_mouse=${wz_mouse#*|mouse=}
+	check "wezterm.lua binds CTRL+Left click: Up opens the link, Down is a no-op, with and without mouse reporting" \
+		"false:Down:1:Left:CTRL:Nop;false:Up:1:Left:CTRL:OpenLinkAtMouseCursor;true:Down:1:Left:CTRL:Nop;true:Up:1:Left:CTRL:OpenLinkAtMouseCursor|disable_default=nil|bypass=nil" \
+		"$wz_mouse"
+	unset wz_run wz_fail wz_mock wz_mouse
 else
 	echo "  SKIP wezterm.lua behavior checks: luajit is not installed"
 fi
