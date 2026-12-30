@@ -374,6 +374,19 @@ installed in WSL.
   no app captures the mouse. Shift+click is WezTerm's bypass for selecting text
   inside herdr and Pi, not for opening links. The default mouse bindings and
   `hyperlink_rules` (bare URLs next to OSC 8 links) are left as they are.
+- **Links in Pi.** Pi's fullscreen mode opens a link you click by running
+  `xdg-open`, which WSL does not ship, so `bin/xdg-open` (on `PATH` through
+  `shell/exports.sh`) hands it to the Windows default browser through
+  `rundll32.exe`, on the desktop interop described below. Use a plain click on a
+  Pi text hyperlink (`[#75](https://...)`), also inside herdr and on links
+  wrapped over several lines; Ctrl+click works on bare URLs.
+  - It opens only `http`, `https` and `mailto` links: `rundll32` would also run
+    executables, protocol handlers and `file://` or SMB targets from a clicked
+    link, so anything else is refused with exit 2.
+  - Without a desktop interop it opens nothing (exit 4): the inherited one would
+    start an invisible browser as administrator.
+  - Outside WSL it defers to the next `xdg-open` on `PATH`. On the iMac VM that
+    is the VM itself, not Windows, so clicked links do not open there.
 
 Copy it to the Windows home (from WSL). This overwrites an existing
 `%USERPROFILE%\.wezterm.lua`, so back that one up first:
